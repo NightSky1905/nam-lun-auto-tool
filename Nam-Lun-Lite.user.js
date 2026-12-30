@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nấm Lùn · Lite
 // @namespace    mush.redeem.lite
-// @version      2.4.0
+// @version      2.5.0
 // @description  Tự động hóa, tốc độ trận, chỉ số chiến đấu và đồ họa nhẹ cho Nấm Lùn.
 // @updateURL    https://raw.githubusercontent.com/NightSky1905/nam-lun-auto-tool/main/Nam-Lun-Lite.user.js
 // @downloadURL  https://raw.githubusercontent.com/NightSky1905/nam-lun-auto-tool/main/Nam-Lun-Lite.user.js
@@ -431,6 +431,56 @@ main{touch-action:pan-y}
     combat.localRoleId = 0;
   };
 
+  // ============================================================
+  // TĂNG TỐC ROLL ĐÈN (MainView_BoxInfo / DrawResultView) như bản cũ
+  // ============================================================
+  const speedPatches = [];
+  function patchLampSpeed() {
+    const mi = window.ModuleInclude;
+    if (!mi) return;
+    for (const name of ['MainView_BoxInfo', 'DrawResultView']) {
+      const cls = mi[name], proto = cls && cls.prototype;
+      if (!proto || proto.__namLunSpeedPatched || typeof proto._update !== 'function') continue;
+      const origUpdate = proto._update;
+      const lamp = name === 'MainView_BoxInfo';
+      proto._update = function(t) {
+        const base = state.speedMult;
+        const m = lamp ? Math.min(120, Math.max(2, base * 2)) : base;
+        if (m > 0 && m !== 1) {
+          let scaled = t;
+          try { scaled = t * m; } catch {}
+          return origUpdate.call(this, scaled);
+        }
+        return origUpdate.call(this, t);
+      };
+      let origOpen = null;
+      if (lamp && typeof proto.onOpenView === 'function') {
+        origOpen = proto.onOpenView;
+        proto.onOpenView = function() {
+          const r = origOpen.apply(this, arguments);
+          try {
+            const base = state.speedMult;
+            const m = Math.min(120, Math.max(2, base * 2));
+            if (m > 0) this.timeScale = Math.min(3, (this.timeScale || 1) * m);
+          } catch {}
+          return r;
+        };
+      }
+      proto.__namLunSpeedPatched = true;
+      speedPatches.push({proto, origUpdate, origOpen});
+    }
+  }
+  function restoreLampSpeed() {
+    for (const p of speedPatches) {
+      try {
+        p.proto._update = p.origUpdate;
+        if (p.origOpen) p.proto.onOpenView = p.origOpen;
+        delete p.proto.__namLunSpeedPatched;
+      } catch {}
+    }
+    speedPatches.length = 0;
+  }
+
   const bag = { byId: {}, counts: {}, lastReq: 0 };
   let netBound = null;
   let onGoodsInfo = null;
@@ -540,7 +590,7 @@ main{touch-action:pan-y}
   // Võ Hồn (fate.*): cầu nguyện + phân tách
   const fate = { prayPoint: 0, isAuto: 0, dimType: 1, known: false, pending: null, lastReq: 0, cooldownUntil: 0, autoSig: '' };
   // Tự mặc đồ (equip.*)
-  const equip = { items: {}, tab: 1, pending: null, lastReq: 0, cooldownUntil: 0, blk: {}, cond: null, condAt: 0 };
+  const equip = { items: {}, tab: 1, pending: null, lastReq: 0, cooldownUntil: 0, blk: {}, cond: null, condAt: 0, lamp: { lastOpenAt: 0, lastTry: 0, tries: 0 } };
   const PATH_REFRESH_GOODS = 1324, PATH_REFRESH_COST = 10, PATH_LOCK_GOODS = 1325, PATH_LOCK_COST = 20;
 
   const serverNow = () => {
@@ -1248,8 +1298,8 @@ main{touch-action:pan-y}
   }
   function bindActions() {
     listen('role.role_info_change_s2c',m=>roleInfo(m.change_list?.kv));
-    listen('equip.equip_box_open_s2c',m=>openedGear([m.equip_id]));
-    listen('equip.equip_box_open_all_s2c',m=>openedGear(m.equip_ids));
+    listen('equip.equip_box_open_s2c',m=>{ equip.lamp.lastOpenAt = Date.now(); openedGear([m.equip_id]); });
+    listen('equip.equip_box_open_all_s2c',m=>{ equip.lamp.lastOpenAt = Date.now(); openedGear(m.equip_ids); });
     listen('home.home_farm_statue_tab_use_s2c',m=>{ if (pray.info && +m.tab > 0) pray.info.tab = +m.tab; });
     listen('task.task_all_s2c',m=>updateTasks(m.task_list,true));
     listen('task.task_update_s2c',m=>updateTasks(m.task_list,false));
@@ -2388,6 +2438,41 @@ main{touch-action:pan-y}
     }
     equip.cooldownUntil = now + 350;
   }
+  // Chạy ngầm khi bật Tự mặc đồ: nếu auto roll đèn của game ngừng thì vào bật lại
+  function ensureLampRolling(now) {
+    if (!state.autoEquip || state.paused || !online || !canSend()) {
+      if (equip.lamp) { equip.lamp.lastOpenAt = 0; equip.lamp.lastTry = 0; }
+      return;
+    }
+    const ui = window.uiMgr;
+    if (!ui || typeof ui.openView !== 'function') return;
+    if (!ui.getOpenView?.('MainView')) return;
+    const bm = window.battleMain;
+    if (bm && bm.runState === 0) return;
+    if (ui.getOpenView?.('EquipAutoOpenView') || equip.pending) { equip.lamp.lastOpenAt = now; return; }
+    if (now - bag.lastReq > 4000) requestBag();
+    // Chỉ roll khi còn hộp đèn trong túi (goods 1001)
+    if (getCount(1001) <= 0) { equip.lamp.lastOpenAt = now; return; }
+    if (!equip.lamp.lastOpenAt) equip.lamp.lastOpenAt = now;
+    if (now - equip.lamp.lastOpenAt < 6000) return;
+    if (now - equip.lamp.lastTry < 5000) return;
+    equip.lamp.lastTry = now;
+    equip.lamp.tries = (equip.lamp.tries || 0) + 1;
+    // Đóng popup trang bị đang kẹt (nếu có) rồi mở Auto roll đèn của game và bấm Bắt đầu
+    try {
+      const ev = ui.getOpenView?.('EquipEditView');
+      if (ev && typeof ev.close === 'function') ev.close();
+    } catch {}
+    let view = null;
+    try { view = ui.openView('EquipAutoOpenView'); } catch {}
+    try {
+      const btn = view && (typeof view.findChild === 'function' ? view.findChild('content/btnStart') : null);
+      if (btn && typeof btn.emit === 'function') btn.emit('click');
+      else if (view && typeof view.onStartClick === 'function') view.onStartClick();
+    } catch {}
+    equip.lamp.lastOpenAt = now;
+    equip.note = 'Đang bật lại auto roll đèn';
+  }
 
   const statFormat = new Intl.NumberFormat('vi-VN',{notation:'compact',maximumFractionDigits:1});
   const fullFormat = new Intl.NumberFormat('vi-VN',{maximumFractionDigits:0});
@@ -2891,6 +2976,8 @@ main{touch-action:pan-y}
       }
     } catch (e) { report('Kết nối',e); }
     try { patchCombatSpeed(); patchCombatUnit(); } catch (e) { report('Hệ số chiến đấu',e); }
+    try { patchLampSpeed(); } catch (e) { report('Tốc độ đèn',e); }
+    try { ensureLampRolling(Date.now()); } catch (e) { report('Auto roll đèn',e); }
     try { battleStatus(); } catch (e) { report('Chỉ số',e); }
     try { visuals(); } catch (e) { report('Đồ họa',e); }
     try { refreshLists(); } catch (e) { report('Danh sách',e); }
@@ -2917,7 +3004,7 @@ main{touch-action:pan-y}
       if (key === 'apiMode') syncCode();
       if (flags.includes(key)) {
         if (key === 'autoClaim') resetClaims();
-        if (key === 'autoEquip') { equip.lastReq = 0; equip.cond = null; equip.sorted = null; equip.tabReady = false; equip.loaded = false; }
+        if (key === 'autoEquip') { equip.lastReq = 0; equip.cond = null; equip.sorted = null; equip.tabReady = false; equip.loaded = false; equip.lamp = { lastOpenAt: state.autoEquip ? Date.now() : 0, lastTry: 0, tries: 0 }; }
         if (upgrades.includes(key)) updateMaster();
         const task = tasks.find(([id])=>id===(key==='autoSciSpeed'?'autoScience':key.startsWith('autoDraw')?'autoDraw':key));
         task.next = 0;
@@ -2956,6 +3043,7 @@ main{touch-action:pan-y}
     observer.disconnect();
     unbindNet();
     restoreCombat();
+    restoreLampSpeed();
     for (const key of overrides.keys()) release(key);
     setBackdrop(false);
     root.remove();
