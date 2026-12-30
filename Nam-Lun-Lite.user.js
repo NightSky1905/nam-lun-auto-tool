@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nấm Lùn · Lite
 // @namespace    mush.redeem.lite
-// @version      2.2.0
+// @version      2.3.0
 // @description  Tự động hóa, tốc độ trận, chỉ số chiến đấu và đồ họa nhẹ cho Nấm Lùn.
 // @updateURL    https://raw.githubusercontent.com/NightSky1905/nam-lun-auto-tool/main/Nam-Lun-Lite.user.js
 // @downloadURL  https://raw.githubusercontent.com/NightSky1905/nam-lun-auto-tool/main/Nam-Lun-Lite.user.js
@@ -39,6 +39,10 @@
   };
   const number = (x, d, min, max) => Number.isFinite(+x) && x !== '' ?
     Math.min(max, Math.max(min, Math.trunc(+x))) : d;
+  const mult = (x, fallback, max) => {
+    const v = parseFloat(String(x ?? '').replace(',', '.'));
+    return Number.isFinite(v) && v > 0 ? Math.min(max, Math.max(0.1, v)) : fallback;
+  };
   const groups = [
     ['Hằng ngày', [['autoClaim','Nhận tất cả'],['autoEquip','Tự mặc đồ'],['autoMine','Đào mỏ'],['autoFarm','Trồng trọt'],['autoDungeon','Phó bản']]],
     ['Nâng cấp', [['autoSkills','Kỹ năng'],['autoPets','Thú cưng'],['autoLamp','Đèn thần'],['autoMount','Thú cưỡi'],['autoArtifact','Thần khí'],['autoTitle','Danh hiệu'],['autoEnhance','Thư viện'],['autoRelic','Di vật'],['autoScience','Nghiên cứu'],['autoFurnace','Lò ma pháp']]],
@@ -59,6 +63,9 @@
     pathKeep: list('pathKeep'), prayKeep: list('prayKeep'),
     profile: ['lite','original'].includes(saved.profile) ? saved.profile : 'minimum',
     dimBattle: saved.dimBattle !== false, lessFx: saved.lessFx !== false,
+    speedMult: mult(saved.speedMult ?? old.speedMult, 1, 50),
+    dameMult: mult(saved.dameMult ?? old.dameMult, 1, 1000),
+    defMult: mult(saved.defMult ?? old.defMult, 1, 1000),
     paused: saved.paused === true, minimized: saved.minimized === true,
     useGems: false
   };
@@ -194,6 +201,12 @@ main{touch-action:pan-y}
               <span>HP <b id="hpValue">—</b></span>
             </div>
             <p id="speedNote" role="status" hidden></p>
+            <h2>Hệ số chiến đấu <span>nhân chỉ số</span></h2>
+            <div class="times">
+              <label>Tốc độ<input type="number" id="speedMult" min="0.1" max="50" step="0.5"></label>
+              <label>Sát thương<input type="number" id="dameMult" min="0.1" max="1000" step="1"></label>
+              <label>Phòng thủ<input type="number" id="defMult" min="0.1" max="1000" step="1"></label>
+            </div>
             <div class="bundle">
               ${toggle(['upgradeAll','Nâng cấp tất cả & tăng chỉ số'])}
               <p id="upgradeHint"></p>
@@ -308,6 +321,116 @@ main{touch-action:pan-y}
       return !!(nm && typeof nm.send === 'function' && nm._cnet && nm._cnet.state === 2);
     } catch { return false; }
   };
+
+  // ============================================================
+  // HỆ SỐ CHIẾN ĐẤU: tốc độ trận (gameLogic) + sát thương/phòng thủ (getAttrib)
+  // ============================================================
+  const ATTR_ATT = 1001;
+  const DEF_ATTRS = new Set([1024, 1021, 1058, 1018, 1019, 1082]);
+  const combat = { bm: null, origGameLogic: null, unitProto: null, origGetAttrib: null, origGetAttribInt: null, unitPatched: false, localRoleId: 0 };
+  const scaleUnitAttrib = (unit, attrId, value) => {
+    const dmg = state.dameMult, def = state.defMult;
+    if (dmg === 1 && def === 1) return value;
+    const rid = unit && unit.roleId;
+    if (!rid) return value;
+    if (!combat.localRoleId) {
+      try { combat.localRoleId = window.battleMain?.mainCtr?.player?.data?.roleId || 0; } catch {}
+    }
+    if (!combat.localRoleId || rid !== combat.localRoleId) return value;
+    if (dmg !== 1 && attrId === ATTR_ATT) return value * dmg;
+    if (def !== 1 && DEF_ATTRS.has(attrId)) return value * def;
+    return value;
+  };
+  const patchCombatSpeed = () => {
+    const bm = window.battleMain;
+    if (!bm || typeof bm.gameLogic !== 'function') return;
+    if (combat.bm === bm) return;
+    const orig = bm.gameLogic;
+    combat.bm = bm;
+    combat.origGameLogic = orig;
+    bm.gameLogic = function (t) {
+      try {
+        if (this.isFastForwarding || !(t > 0)) return orig.call(this, t);
+        const m = state.speedMult;
+        if (!(m > 0) || m === 1) return orig.call(this, t);
+        let left = t * m, guard = 0;
+        while (left > 1e-5 && guard < 120) {
+          const step = Math.min(t, left);
+          orig.call(this, step);
+          left -= step;
+          guard++;
+        }
+        return;
+      } catch { return orig.call(this, t); }
+    };
+  };
+  const findCombatUnitProto = () => {
+    try {
+      const bm = window.battleMain;
+      if (!bm) return null;
+      const units = [
+        bm.mainCtr?.player?.data,
+        bm.data?.playerList?.[1]?.units?.[0],
+        bm.data?.playerList?.[1]?.dummy
+      ];
+      for (const u of units) {
+        if (u && typeof u.getAttrib === 'function') {
+          const proto = Object.getPrototypeOf(u);
+          if (proto && typeof proto.getAttrib === 'function') return proto;
+        }
+      }
+    } catch {}
+    return null;
+  };
+  const patchCombatUnit = () => {
+    if (combat.unitPatched) return;
+    const proto = findCombatUnitProto();
+    if (!proto) return;
+    if (proto.getAttrib && proto.getAttrib.__namLunMultWrapped) {
+      combat.unitProto = proto;
+      combat.unitPatched = true;
+      return;
+    }
+    const origGet = proto.getAttrib;
+    const origGetInt = proto.getAttribByInt;
+    const wrappedGet = function (attrId) {
+      const v = origGet.call(this, attrId);
+      try { return scaleUnitAttrib(this, attrId, v); } catch { return v; }
+    };
+    wrappedGet.__namLunMultWrapped = true;
+    proto.getAttrib = wrappedGet;
+    if (typeof origGetInt === 'function') {
+      proto.getAttribByInt = function (attrId) {
+        const v = origGetInt.call(this, attrId);
+        try { return Math.floor(scaleUnitAttrib(this, attrId, v)); } catch { return v; }
+      };
+    }
+    combat.unitProto = proto;
+    combat.origGetAttrib = origGet;
+    combat.origGetAttribInt = origGetInt;
+    combat.unitPatched = true;
+  };
+  const restoreCombat = () => {
+    try {
+      if (combat.bm && combat.origGameLogic && combat.bm.gameLogic && combat.bm.gameLogic !== combat.origGameLogic) {
+        combat.bm.gameLogic = combat.origGameLogic;
+      }
+    } catch {}
+    try {
+      if (combat.unitProto && combat.unitPatched) {
+        combat.unitProto.getAttrib = combat.origGetAttrib;
+        if (combat.origGetAttribInt) combat.unitProto.getAttribByInt = combat.origGetAttribInt;
+      }
+    } catch {}
+    combat.bm = null;
+    combat.origGameLogic = null;
+    combat.unitProto = null;
+    combat.origGetAttrib = null;
+    combat.origGetAttribInt = null;
+    combat.unitPatched = false;
+    combat.localRoleId = 0;
+  };
+
   const bag = { byId: {}, counts: {}, lastReq: 0 };
   let netBound = null;
   let onGoodsInfo = null;
@@ -2758,6 +2881,7 @@ main{touch-action:pan-y}
         status();
       }
     } catch (e) { report('Kết nối',e); }
+    try { patchCombatSpeed(); patchCombatUnit(); } catch (e) { report('Hệ số chiến đấu',e); }
     try { battleStatus(); } catch (e) { report('Chỉ số',e); }
     try { visuals(); } catch (e) { report('Đồ họa',e); }
     try { refreshLists(); } catch (e) { report('Danh sách',e); }
@@ -2772,7 +2896,10 @@ main{touch-action:pan-y}
     if (key === 'codesText') continue;
     on(input,'change',()=>{
       if (input.type === 'checkbox') state[key] = input.checked;
-      else if (input.type === 'number') {
+      else if (input.type === 'number' && (key === 'speedMult' || key === 'dameMult' || key === 'defMult')) {
+        state[key] = mult(input.value, state[key], +input.max);
+        input.value = state[key];
+      } else if (input.type === 'number') {
         state[key] = number(input.value,state[key],+input.min,+input.max);
         input.value = state[key];
       } else state[key] = key === 'fateMode' ? input.value : +input.value;
@@ -2819,6 +2946,7 @@ main{touch-action:pan-y}
     life.abort();
     observer.disconnect();
     unbindNet();
+    restoreCombat();
     for (const key of overrides.keys()) release(key);
     setBackdrop(false);
     root.remove();
