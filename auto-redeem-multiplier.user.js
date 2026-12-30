@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto Redeem + Multiplier (Speed / Dame / Defense)
 // @namespace    mush.redeem.mult
-// @version      1.9.0
+// @version      1.9.1
 // @description  Hub UI tab trái: Redeem API, auto triệu hồi nhanh, nhận tất cả, cường hóa Thư viện, Di vật, Lò Ma Pháp, Con đường, Cầu nguyện (tối đa rarity + % buff), Võ Hồn (Cầu nguyện + tự phân tách), leo Tháp Võ Hồn, Tự mặc đồ theo bảng Tự động thắp đèn, đào mỏ ưu tiên đào sâu, nghiên cứu, trồng trọt, phó bản leo cao nhất, tăng tốc roll đèn, nền đen hiện số ải, giảm hiệu ứng
 // @updateURL    https://raw.githubusercontent.com/NightSky1905/nam-lun-auto-tool/main/auto-redeem-multiplier.user.js
 // @downloadURL  https://raw.githubusercontent.com/NightSky1905/nam-lun-auto-tool/main/auto-redeem-multiplier.user.js
@@ -71,7 +71,8 @@
     autoEquip: !!saved.autoEquip,
     pathKeep: Array.isArray(saved.pathKeep) ? saved.pathKeep : [],
     prayKeep: Array.isArray(saved.prayKeep) ? saved.prayKeep : [],
-    autoDraw: (saved.autoDraw && saved.autoDraw !== 'off') ? 'both' : 'off',
+    autoDrawSkill: saved.autoDrawSkill !== undefined ? !!saved.autoDrawSkill : (saved.autoDraw === 'both' || saved.autoDraw === '1'),
+    autoDrawPet: saved.autoDrawPet !== undefined ? !!saved.autoDrawPet : (saved.autoDraw === 'both' || saved.autoDraw === '2'),
     dimBattle: !!saved.dimBattle,
     dimOpacity: Number.isFinite(Number(saved.dimOpacity)) ? Math.min(90, Math.max(0, Number(saved.dimOpacity))) : 60,
     lessFx: !!saved.lessFx,
@@ -127,7 +128,8 @@
           autoEquip: state.autoEquip,
           pathKeep: state.pathKeep,
           prayKeep: state.prayKeep,
-          autoDraw: state.autoDraw,
+          autoDrawSkill: state.autoDrawSkill,
+          autoDrawPet: state.autoDrawPet,
           dimBattle: state.dimBattle,
           dimOpacity: state.dimOpacity,
           lessFx: state.lessFx
@@ -366,6 +368,8 @@
                 <label class="rdm-chk"><input type="checkbox" id="rdm-autopray"> Cầu nguyện</label>
                 <label class="rdm-chk"><input type="checkbox" id="rdm-autoequip"> Tự mặc đồ</label>
                 <label class="rdm-chk"><input type="checkbox" id="rdm-apimode"> Nhập mã API</label>
+                <label class="rdm-chk" title="Tự động triệu hồi pool kỹ năng"><input type="checkbox" id="rdm-autodraw-skill"> Triệu hồi kỹ năng</label>
+                <label class="rdm-chk" title="Tự động triệu hồi pool thú cưng"><input type="checkbox" id="rdm-autodraw-pet"> Triệu hồi thú cưng</label>
               </div>
               <div class="rdm-autorow">
                 <label class="rdm-chk"><input type="checkbox" id="rdm-autoscispeed"> Tăng tốc nghiên cứu</label>
@@ -379,7 +383,6 @@
                   <option value="106">Hạt 106</option>
                   <option value="107">Hạt 107</option>
                 </select>
-                <label class="rdm-chk" title="Tự động triệu hồi cả kỹ năng và thú cưng"><input type="checkbox" id="rdm-autodraw"> Triệu hồi kỹ năng / thú cưng</label>
               </div>
             </div>
           </div>
@@ -533,7 +536,8 @@
     prayKeepList: $('rdm-praykeep-list'),
     prayKeepQ: $('rdm-praykeep-q'),
     prayKeepN: $('rdm-praykeep-n'),
-    autoDraw: $('rdm-autodraw'),
+    autoDrawSkill: $('rdm-autodraw-skill'),
+    autoDrawPet: $('rdm-autodraw-pet'),
     farmSeed: $('rdm-farmseed'),
     apiMode: $('rdm-apimode'),
     coordsWrap: $('rdm-coords-wrap'),
@@ -568,7 +572,8 @@
   el.fateDismantle.checked = state.fateDismantle;
   el.fateDType.value = String(state.fateDType);
   el.fateMode.value = state.fateMode;
-  el.autoDraw.checked = state.autoDraw !== 'off';
+  el.autoDrawSkill.checked = state.autoDrawSkill;
+  el.autoDrawPet.checked = state.autoDrawPet;
   el.farmSeed.value = String(state.farmSeed || 0);
   if (el.farmSeed.value !== String(state.farmSeed || 0)) el.farmSeed.value = '0';
   el.apiMode.checked = state.apiMode;
@@ -897,6 +902,8 @@
   let onEquipInfoS2C = null;
   let onEquipChangeS2C = null;
   let onEquipTabInfoS2C = null;
+  let onEquipBoxOpenS2C = null;
+  let onEquipBoxOpenAllS2C = null;
   let boxPendingUntil = 0;
 
   // resources from role messages (gtid 1 = vàng, 2 = kim cương, 101.. = hạt giống...) + draw pool state
@@ -943,7 +950,7 @@
   // Võ Hồn (fate.*): cầu nguyện + phân tách
   const fate = { prayPoint: 0, isAuto: 0, dimType: 1, known: false, pending: null, lastReq: 0, cooldownUntil: 0, autoSig: '' };
   // Tự mặc đồ (equip.*)
-  const equip = { items: {}, tab: 1, pending: null, lastReq: 0, cooldownUntil: 0, blk: {}, cond: null, condAt: 0 };
+  const equip = { items: {}, tab: 1, pending: null, lastReq: 0, cooldownUntil: 0, blk: {}, cond: null, condAt: 0, handled: {}, newAt: {}, clickedId: 0, clickAt: 0 };
   const PATH_REFRESH_GOODS = 1324, PATH_REFRESH_COST = 10, PATH_LOCK_GOODS = 1325, PATH_LOCK_COST = 20;
 
   const serverNow = () => {
@@ -1404,6 +1411,7 @@
     const setEquipItem = (e) => {
       if (!e || e.equip_id == null || e.config_id == null) return;
       const prev = equip.items[e.equip_id] || {};
+      if (!prev.equip_id && !equip.newAt[e.equip_id]) equip.newAt[e.equip_id] = Date.now();
       equip.items[e.equip_id] = {
         equip_id: e.equip_id,
         config_id: e.config_id,
@@ -1414,10 +1422,22 @@
         rand: Array.isArray(e.rand_attr) ? e.rand_attr.map((x) => ({ k: Number(x.k), v: Number(x.v) })) : (prev.rand || [])
       };
     };
+    const pruneEquipHandled = () => {
+      for (const id in equip.handled) {
+        const it = equip.items[id];
+        if (!it || it.location) delete equip.handled[id];
+      }
+      for (const id in equip.newAt) if (!equip.items[id]) delete equip.newAt[id];
+      if (equip.clickedId && !equip.items[equip.clickedId]) { equip.clickedId = 0; equip.clickAt = 0; }
+    };
     onEquipInfoS2C = (msg) => {
       try {
         const arr = msg && msg.equip_list;
-        if (Array.isArray(arr)) { equip.items = {}; for (const e of arr) setEquipItem(e); }
+        if (Array.isArray(arr)) {
+          equip.items = {};
+          for (const e of arr) setEquipItem(e);
+          pruneEquipHandled();
+        }
         equip.pending = null;
       } catch {}
     };
@@ -1430,11 +1450,27 @@
             if (e.config_id == null && e.location == null && e.tab == null) delete equip.items[e.equip_id];
             else setEquipItem(e);
           }
+          pruneEquipHandled();
         }
         if (equip.pending) { equip.pending = null; equip.cooldownUntil = Date.now() + 250; }
       } catch {}
     };
     onEquipTabInfoS2C = (msg) => { try { if (msg && msg.tab != null) equip.tab = Number(msg.tab) || equip.tab; } catch {} };
+    onEquipBoxOpenS2C = (msg) => {
+      try {
+        if (msg && msg.equip_id != null) equip.newAt[msg.equip_id] = Date.now();
+        equip.lastReq = 0;
+        equip.cooldownUntil = Date.now() + 250;
+      } catch {}
+    };
+    onEquipBoxOpenAllS2C = (msg) => {
+      try {
+        const ids = (msg && msg.equip_ids) || [];
+        for (const id of ids) equip.newAt[id] = Date.now();
+        equip.lastReq = 0;
+        equip.cooldownUntil = Date.now() + 250;
+      } catch {}
+    };
 
     onErrorS2C = () => {
       try {
@@ -1547,6 +1583,8 @@
       nm.addEventListener('equip.equip_info_s2c', onEquipInfoS2C);
       nm.addEventListener('equip.equip_change_s2c', onEquipChangeS2C);
       nm.addEventListener('equip.equip_tab_info_s2c', onEquipTabInfoS2C);
+      nm.addEventListener('equip.equip_box_open_s2c', onEquipBoxOpenS2C);
+      nm.addEventListener('equip.equip_box_open_all_s2c', onEquipBoxOpenAllS2C);
     } catch {}
     return true;
   };
@@ -1579,7 +1617,9 @@
   // AUTO SUMMON (draw.draw_card_c2s) via pool config + resources
   // ============================================================
   const autoDrawTick = () => {
-    if (state.autoDraw === 'off' || !canSend()) return;
+    const wantSkill = !!state.autoDrawSkill;
+    const wantPet = !!state.autoDrawPet;
+    if ((!wantSkill && !wantPet) || !canSend()) return;
     const nm = window.netManager;
     const now = Date.now();
     if (now < drawCooldownUntil) return;
@@ -1595,7 +1635,10 @@
     if (!table || typeof table.getDataByKey !== 'function') return;
     for (const p of drawPools) {
       if (!p || p.pool_id == null) continue;
-      if (state.autoDraw !== 'both' && String(p.pool_id) !== String(state.autoDraw)) continue;
+      const pid = Number(p.pool_id);
+      if (pid === 1 && !wantSkill) continue;
+      if (pid === 2 && !wantPet) continue;
+      if (pid !== 1 && pid !== 2) continue;
       let cfg = null;
       try { cfg = table.getDataByKey(p.pool_id); } catch {}
       const treasures = cfg && cfg.treasure;
@@ -2751,7 +2794,86 @@
     }
     if (!cands.length) return;
     cands.sort((a, b) => (equipQuality(b) - equipQuality(a)) || (b.equip_lv - a.equip_lv) || (a.equip_id - b.equip_id));
+
+    // 1) Có trang bị hợp lệ (đèn dừng auto roll): bấm mở trang bị rồi kiểm tra có nên mặc không
+    const valid = [];
+    for (const it of cands) {
+      const rm = equipRandMap(it);
+      if (equipMatchesFilter(it, cond, rm)) valid.push(it);
+    }
+    const target = valid.find((it) => !equip.handled[it.equip_id]);
+    if (target) {
+      const id = target.equip_id;
+      const ui = window.uiMgr;
+      if (!equip.newAt[id]) equip.newAt[id] = now;
+      if (now - equip.newAt[id] < 450) { equip.cooldownUntil = now + 150; return; }
+      const getEditView = () => { try { return ui && typeof ui.getOpenView === 'function' ? ui.getOpenView('EquipEditView') : null; } catch { return null; } };
+      const editIdOf = (v) => { try { return Number(v && (v.currentEquipId != null ? v.currentEquipId : (v.openArgs && v.openArgs[0]))) || 0; } catch { return 0; } };
+      const closeEditView = (onlyId) => {
+        try {
+          const v = getEditView();
+          if (v && (!onlyId || editIdOf(v) === Number(onlyId))) v.close && v.close();
+        } catch {}
+      };
+      if (equip.clickedId !== id) {
+        const view = getEditView();
+        const vid = editIdOf(view);
+        if (view && vid && vid !== Number(id)) {
+          // đang mở trang bị khác -> đóng rồi bấm trang bị hợp lệ này
+          closeEditView(0);
+          equip.clickedId = 0; equip.clickAt = 0;
+          equip.cooldownUntil = now + 200;
+          return;
+        }
+        if (view && vid === Number(id)) {
+          equip.clickedId = id;
+          equip.clickAt = now;
+        } else {
+          if (ui && typeof ui.openView === 'function') {
+            try { ui.openView('EquipEditView', id, tab); } catch {}
+            equip.clickedId = id;
+            equip.clickAt = now;
+            equip.cooldownUntil = now + 350;
+            return;
+          }
+          return;
+        }
+      }
+      if (now - equip.clickAt < 300) return;
+      let cfg = null;
+      try { cfg = table.getDataByKey(target.config_id); } catch {}
+      const part = Number(cfg && cfg.part) || 0;
+      if (!part) {
+        equip.handled[id] = true;
+        equip.clickedId = 0; equip.clickAt = 0;
+        closeEditView(id);
+        return;
+      }
+      const cur = equipped[part];
+      let better = false;
+      if (!cur) better = true;
+      else better = isBetterEquip(target, cur, cond);
+      if (better) {
+        equip.pending = { id, at: now };
+        equip.cooldownUntil = now + 450;
+        equip.clickedId = 0; equip.clickAt = 0;
+        delete equip.handled[id];
+        try { nm.send('equip.equip_wear_c2s', { tab_id: tab, equip_id: id }); }
+        catch { equip.pending = null; }
+        setTimeout(() => closeEditView(id), 480);
+      } else {
+        // không nên mặc: đánh dấu đã kiểm tra, đóng view để đèn không bị kẹt
+        equip.handled[id] = true;
+        equip.clickedId = 0; equip.clickAt = 0;
+        closeEditView(id);
+        equip.cooldownUntil = now + 250;
+      }
+      return;
+    }
+
+    // 2) Dự phòng: tự mặc trang bị khác tốt hơn trong túi
     for (const cand of cands) {
+      if (equip.handled[cand.equip_id]) continue;
       if (equip.blk[cand.equip_id] && equip.blk[cand.equip_id] > now) continue;
       let cfg = null;
       try { cfg = table.getDataByKey(cand.config_id); } catch {}
@@ -2941,7 +3063,7 @@
 
   const fastTick = () => {
     try { applyVisuals(); } catch {}
-    if (state.autoDraw !== 'off') { try { autoDrawTick(); } catch {} }
+    if (state.autoDrawSkill || state.autoDrawPet) { try { autoDrawTick(); } catch {} }
     if (state.autoClaim) { try { autoClaimTick(); } catch {} }
     if (state.autoEnhance) { try { autoEnhanceTick(); } catch {} }
     if (state.autoMine) { try { autoMineTick(); } catch {} }
@@ -3104,7 +3226,7 @@
   el.autoEquip.addEventListener('change', () => {
     state.autoEquip = el.autoEquip.checked;
     saveState();
-    if (state.autoEquip) { equip.lastReq = 0; equip.pending = null; equip.cooldownUntil = 0; equip.blk = {}; }
+    if (state.autoEquip) { equip.lastReq = 0; equip.pending = null; equip.cooldownUntil = 0; equip.blk = {}; equip.handled = {}; equip.newAt = {}; equip.clickedId = 0; equip.clickAt = 0; }
   });
   el.autoFate.addEventListener('change', () => {
     state.autoFate = el.autoFate.checked;
@@ -3245,14 +3367,17 @@
       render();
     }
   });
-  el.autoDraw.addEventListener('change', () => {
-    state.autoDraw = el.autoDraw.checked ? 'both' : 'off';
+  const onDrawToggle = () => {
+    state.autoDrawSkill = el.autoDrawSkill.checked;
+    state.autoDrawPet = el.autoDrawPet.checked;
     drawCooldownUntil = 0;
     drawLastInfoReq = 0;
     drawPools.length = 0;
     saveState();
-    if (state.autoDraw !== 'off') requestBag();
-  });
+    if (state.autoDrawSkill || state.autoDrawPet) requestBag();
+  };
+  el.autoDrawSkill.addEventListener('change', onDrawToggle);
+  el.autoDrawPet.addEventListener('change', onDrawToggle);
   el.apiMode.addEventListener('change', () => {
     state.apiMode = el.apiMode.checked;
     el.coordsWrap.style.display = state.apiMode ? 'none' : '';
@@ -3358,6 +3483,8 @@
       if (netBound && onEquipInfoS2C) netBound.removeEventListener('equip.equip_info_s2c', onEquipInfoS2C);
       if (netBound && onEquipChangeS2C) netBound.removeEventListener('equip.equip_change_s2c', onEquipChangeS2C);
       if (netBound && onEquipTabInfoS2C) netBound.removeEventListener('equip.equip_tab_info_s2c', onEquipTabInfoS2C);
+      if (netBound && onEquipBoxOpenS2C) netBound.removeEventListener('equip.equip_box_open_s2c', onEquipBoxOpenS2C);
+      if (netBound && onEquipBoxOpenAllS2C) netBound.removeEventListener('equip.equip_box_open_all_s2c', onEquipBoxOpenAllS2C);
     } catch {}
     try {
       for (const p of uiSpeedPatches) {
