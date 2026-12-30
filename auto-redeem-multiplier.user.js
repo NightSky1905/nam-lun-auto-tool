@@ -1,19 +1,22 @@
 // ==UserScript==
 // @name         Auto Redeem + Multiplier (Speed / Dame / Defense)
 // @namespace    mush.redeem.mult
-// @version      1.9.2
+// @version      1.10.0
 // @description  Hub UI tab trái: Redeem API, auto triệu hồi nhanh, nhận tất cả, cường hóa Thư viện, Di vật, Lò Ma Pháp, Con đường, Cầu nguyện (tối đa rarity + % buff), Võ Hồn (Cầu nguyện + tự phân tách), leo Tháp Võ Hồn, Tự mặc đồ theo bảng Tự động thắp đèn, đào mỏ ưu tiên đào sâu, nghiên cứu, trồng trọt, phó bản leo cao nhất, tăng tốc roll đèn, nền đen hiện số ải, giảm hiệu ứng
 // @updateURL    https://raw.githubusercontent.com/NightSky1905/nam-lun-auto-tool/main/auto-redeem-multiplier.user.js
 // @downloadURL  https://raw.githubusercontent.com/NightSky1905/nam-lun-auto-tool/main/auto-redeem-multiplier.user.js
-// @match        *://*.sslip.io/*
-// @match        *://localhost/*
-// @match        *://127.0.0.1/*
+// @match        https://221-132-19-173.sslip.io/54bc54059afb777bd5b9ae55f6ccfbda92297c134ca28dad42ca094803d4bd814d133f04811436a21a0958741a2789f721718157643d7c775a7d6df342f3376b/play*
 // @run-at       document-idle
 // @grant        none
 // ==/UserScript==
 
 (() => {
   'use strict';
+
+  // Chỉ chạy đúng link play của server này, không mở ở web/trang khác
+  const ALLOWED_ORIGIN = 'https://221-132-19-173.sslip.io';
+  const ALLOWED_PATH = '/54bc54059afb777bd5b9ae55f6ccfbda92297c134ca28dad42ca094803d4bd814d133f04811436a21a0958741a2789f721718157643d7c775a7d6df342f3376b/play';
+  if (location.origin !== ALLOWED_ORIGIN || location.pathname !== ALLOWED_PATH) return;
 
   const KEY = '__redeem_ui_v1__';
   if (window[KEY]?.destroy) window[KEY].destroy();
@@ -950,7 +953,7 @@
   // Võ Hồn (fate.*): cầu nguyện + phân tách
   const fate = { prayPoint: 0, isAuto: 0, dimType: 1, known: false, pending: null, lastReq: 0, cooldownUntil: 0, autoSig: '' };
   // Tự mặc đồ (equip.*)
-  const equip = { items: {}, tab: 1, pending: null, lastReq: 0, cooldownUntil: 0, blk: {}, cond: null, condAt: 0, handled: {}, newAt: {}, clickedId: 0, clickAt: 0 };
+  const equip = { items: {}, tab: 1, pending: null, pendingSell: null, lastReq: 0, cooldownUntil: 0, blk: {}, cond: null, condAt: 0, handled: {}, newAt: {}, clickedId: 0, clickAt: 0 };
   const PATH_REFRESH_GOODS = 1324, PATH_REFRESH_COST = 10, PATH_LOCK_GOODS = 1325, PATH_LOCK_COST = 20;
 
   const serverNow = () => {
@@ -2776,6 +2779,31 @@
     if (equip.pending) {
       if (now - equip.pending.at > 1500) { equip.blk[equip.pending.id] = now + 30000; equip.pending = null; } else return;
     }
+    // Sau khi thay trang bị: bán trang bị cũ vừa bị thay ra
+    if (equip.pendingSell) {
+      const ps = equip.pendingSell;
+      const oldIt = equip.items[ps.id];
+      const newIt = equip.items[ps.newId];
+      if (oldIt && oldIt.location === 0) {
+        equip.pendingSell = null;
+        equip.cooldownUntil = now + 300;
+        delete equip.handled[ps.id];
+        try { nm.send('equip.equip_shop_c2s', { equip_ids: [ps.id] }); } catch {}
+        return;
+      }
+      if (!oldIt || (newIt && newIt.location) || now - ps.at > 2500) {
+        if (oldIt && oldIt.location === 0) {
+          equip.pendingSell = null;
+          equip.cooldownUntil = now + 300;
+          delete equip.handled[ps.id];
+          try { nm.send('equip.equip_shop_c2s', { equip_ids: [ps.id] }); } catch {}
+          return;
+        }
+        equip.pendingSell = null;
+      } else {
+        return;
+      }
+    }
     const keys = Object.keys(equip.items);
     if (now - equip.lastReq > 12000 || !keys.length) {
       equip.lastReq = now;
@@ -2859,11 +2887,12 @@
       else better = isBetterEquip(target, cur, cond);
       if (better) {
         equip.pending = { id, at: now };
+        equip.pendingSell = cur ? { id: cur.equip_id, newId: id, at: now } : null;
         equip.cooldownUntil = now + 450;
         equip.clickedId = 0; equip.clickAt = 0;
         delete equip.handled[id];
         try { nm.send('equip.equip_wear_c2s', { tab_id: itTab, equip_id: id }); }
-        catch { equip.pending = null; }
+        catch { equip.pending = null; equip.pendingSell = null; }
         setTimeout(() => closeEditView(id), 480);
       } else {
         // không nên mặc: đánh dấu đã kiểm tra, đóng view để đèn không bị kẹt
@@ -2891,9 +2920,10 @@
       else better = isBetterEquip(cand, cur, cond);
       if (!better) continue;
       equip.pending = { id: cand.equip_id, at: now };
+      equip.pendingSell = cur ? { id: cur.equip_id, newId: cand.equip_id, at: now } : null;
       equip.cooldownUntil = now + 280;
       try { nm.send('equip.equip_wear_c2s', { tab_id: candTab, equip_id: cand.equip_id }); }
-      catch { equip.pending = null; }
+      catch { equip.pending = null; equip.pendingSell = null; }
       return;
     }
   };
@@ -3231,7 +3261,7 @@
   el.autoEquip.addEventListener('change', () => {
     state.autoEquip = el.autoEquip.checked;
     saveState();
-    if (state.autoEquip) { equip.lastReq = 0; equip.pending = null; equip.cooldownUntil = 0; equip.blk = {}; equip.handled = {}; equip.newAt = {}; equip.clickedId = 0; equip.clickAt = 0; }
+    if (state.autoEquip) { equip.lastReq = 0; equip.pending = null; equip.pendingSell = null; equip.cooldownUntil = 0; equip.blk = {}; equip.handled = {}; equip.newAt = {}; equip.clickedId = 0; equip.clickAt = 0; }
   });
   el.autoFate.addEventListener('change', () => {
     state.autoFate = el.autoFate.checked;
