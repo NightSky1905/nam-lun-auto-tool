@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nấm Lùn · Lite
 // @namespace    mush.redeem.lite
-// @version      2.8.0
+// @version      2.8.1
 // @description  Tự động hóa, tốc độ trận, chỉ số chiến đấu và đồ họa nhẹ cho Nấm Lùn.
 // @updateURL    https://raw.githubusercontent.com/NightSky1905/nam-lun-auto-tool/main/Nam-Lun-Lite.user.js
 // @downloadURL  https://raw.githubusercontent.com/NightSky1905/nam-lun-auto-tool/main/Nam-Lun-Lite.user.js
@@ -1418,7 +1418,8 @@ main{touch-action:pan-y}
   function requestTasks(now) {
     if (now - rewards.taskReq < 30000) return;
     rewards.taskReq = now;
-    window.netManager.send('task.task_all_c2s',{});
+    try { window.netManager?.send?.('task.task_all_c2s',{}); }
+    catch { rewards.taskReq = 0; }
   }
   function bindActions() {
     listen('role.role_info_change_s2c',m=>roleInfo(m.change_list?.kv));
@@ -1617,7 +1618,8 @@ main{touch-action:pan-y}
   function refresh(l,event,now) {
     if (now - l.lastReq < 30000) return;
     l.lastReq = now;
-    window.netManager.send(event,{});
+    try { window.netManager?.send?.(event,{}); }
+    catch { l.lastReq = 0; }
   }
   const cardEvents = {skill:'skill.skill_system_info_c2s',pet:'pet.pet_list_c2s'};
   function ready(l,event,now) {
@@ -1638,7 +1640,8 @@ main{touch-action:pan-y}
     const at = Date.now();
     l.pending = {id,lv,exp,at};
     levels.spendAt = at+180;
-    window.netManager.send(name,data);
+    try { window.netManager?.send?.(name,data); }
+    catch { l.pending = null; levels.spendAt = 0; }
   }
   function cardTick(kind) {
     const now = Date.now(), l = levels[kind], skill = kind === 'skill';
@@ -1691,8 +1694,11 @@ main{touch-action:pan-y}
     const now = Date.now(), l = levels.title;
     requestTasks(now);
     if (!ready(l,'adventure_title.adventure_title_info_c2s',now) || !l.info || l.blocked.title>now) return;
-    const lv = +l.info.level, cfg = window.configAdventure_level?.getDataByKey(lv);
-    if (!(cfg?.next_id>0) || !Array.isArray(cfg.task_group) || !cfg.task_group.every(id=>[2,3].includes(rewards.tasks['3:'+id]))) return;
+    const tasksMap = rewards.tasks || {};
+    const lv = Number(l.info.level) || 0;
+    let cfg = null;
+    try { cfg = window.configAdventure_level?.getDataByKey?.(lv) || null; } catch {}
+    if (!(cfg?.next_id>0) || !Array.isArray(cfg.task_group) || !cfg.task_group.every(id=>[2,3].includes(tasksMap['3:'+id]))) return;
     spend(l,'title',lv,'adventure_title.adventure_title_level_up_c2s',{});
   }
   function starTowerTick() {
