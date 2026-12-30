@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto Redeem + Multiplier (Speed / Dame / Defense)
 // @namespace    mush.redeem.mult
-// @version      1.9.1
+// @version      1.9.2
 // @description  Hub UI tab trái: Redeem API, auto triệu hồi nhanh, nhận tất cả, cường hóa Thư viện, Di vật, Lò Ma Pháp, Con đường, Cầu nguyện (tối đa rarity + % buff), Võ Hồn (Cầu nguyện + tự phân tách), leo Tháp Võ Hồn, Tự mặc đồ theo bảng Tự động thắp đèn, đào mỏ ưu tiên đào sâu, nghiên cứu, trồng trọt, phó bản leo cao nhất, tăng tốc roll đèn, nền đen hiện số ải, giảm hiệu ứng
 // @updateURL    https://raw.githubusercontent.com/NightSky1905/nam-lun-auto-tool/main/auto-redeem-multiplier.user.js
 // @downloadURL  https://raw.githubusercontent.com/NightSky1905/nam-lun-auto-tool/main/auto-redeem-multiplier.user.js
@@ -2785,12 +2785,14 @@
     if (!table || typeof table.getDataByKey !== 'function') return;
     const cond = readAutoOpenCond();
     const tab = equip.tab || 1;
-    const equipped = {};
+    const equippedByTab = {};
     const cands = [];
     for (const k of keys) {
       const it = equip.items[k];
-      if (!it || it.tab !== tab) continue;
-      if (it.location) equipped[it.location] = it; else cands.push(it);
+      if (!it) continue;
+      const itTab = Number(it.tab) || 1;
+      if (it.location) equippedByTab[itTab + '_' + it.location] = it;
+      else cands.push(it);
     }
     if (!cands.length) return;
     cands.sort((a, b) => (equipQuality(b) - equipQuality(a)) || (b.equip_lv - a.equip_lv) || (a.equip_id - b.equip_id));
@@ -2830,7 +2832,8 @@
           equip.clickAt = now;
         } else {
           if (ui && typeof ui.openView === 'function') {
-            try { ui.openView('EquipEditView', id, tab); } catch {}
+            const openTab = Number(target.tab) || 1;
+            try { ui.openView('EquipEditView', id, openTab); } catch {}
             equip.clickedId = id;
             equip.clickAt = now;
             equip.cooldownUntil = now + 350;
@@ -2849,7 +2852,8 @@
         closeEditView(id);
         return;
       }
-      const cur = equipped[part];
+      const itTab = Number(target.tab) || 1;
+      const cur = equippedByTab[itTab + '_' + part];
       let better = false;
       if (!cur) better = true;
       else better = isBetterEquip(target, cur, cond);
@@ -2858,7 +2862,7 @@
         equip.cooldownUntil = now + 450;
         equip.clickedId = 0; equip.clickAt = 0;
         delete equip.handled[id];
-        try { nm.send('equip.equip_wear_c2s', { tab_id: tab, equip_id: id }); }
+        try { nm.send('equip.equip_wear_c2s', { tab_id: itTab, equip_id: id }); }
         catch { equip.pending = null; }
         setTimeout(() => closeEditView(id), 480);
       } else {
@@ -2880,14 +2884,15 @@
       if (!cfg) continue;
       const part = Number(cfg.part) || 0;
       if (!part) continue;
-      const cur = equipped[part];
+      const candTab = Number(cand.tab) || 1;
+      const cur = equippedByTab[candTab + '_' + part];
       let better = false;
       if (!cur) better = true;
       else better = isBetterEquip(cand, cur, cond);
       if (!better) continue;
       equip.pending = { id: cand.equip_id, at: now };
       equip.cooldownUntil = now + 280;
-      try { nm.send('equip.equip_wear_c2s', { tab_id: tab, equip_id: cand.equip_id }); }
+      try { nm.send('equip.equip_wear_c2s', { tab_id: candTab, equip_id: cand.equip_id }); }
       catch { equip.pending = null; }
       return;
     }
