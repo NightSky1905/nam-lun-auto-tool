@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nấm Lùn · Lite
 // @namespace    mush.redeem.lite
-// @version      2.7.0
+// @version      2.8.0
 // @description  Tự động hóa, tốc độ trận, chỉ số chiến đấu và đồ họa nhẹ cho Nấm Lùn.
 // @updateURL    https://raw.githubusercontent.com/NightSky1905/nam-lun-auto-tool/main/Nam-Lun-Lite.user.js
 // @downloadURL  https://raw.githubusercontent.com/NightSky1905/nam-lun-auto-tool/main/Nam-Lun-Lite.user.js
@@ -45,7 +45,7 @@
   };
   const groups = [
     ['Hằng ngày', [['autoClaim','Nhận tất cả'],['autoEquip','Tự mặc đồ'],['autoMine','Đào mỏ'],['autoFarm','Trồng trọt'],['autoDungeon','Phó bản']]],
-    ['Nâng cấp', [['autoSkills','Kỹ năng'],['autoPets','Thú cưng'],['autoLamp','Đèn thần'],['autoMount','Thú cưỡi'],['autoArtifact','Thần khí'],['autoTitle','Danh hiệu'],['autoEnhance','Thư viện'],['autoRelic','Di vật'],['autoScience','Nghiên cứu'],['autoFurnace','Lò ma pháp']]],
+    ['Nâng cấp', [['autoSkills','Kỹ năng'],['autoPets','Thú cưng'],['autoLamp','Đèn thần'],['autoMount','Thú cưỡi'],['autoMountTalent','Talent thú cưỡi'],['autoArtifact','Thần khí'],['autoTitle','Danh hiệu'],['autoEnhance','Thư viện'],['autoRelic','Di vật'],['autoScience','Nghiên cứu'],['autoFurnace','Lò ma pháp'],['autoStarTower','Tháp Sao'],['autoBadge','Huy hiệu']]],
     ['Tiện ích', [['autoSciSpeed','Tăng tốc nghiên cứu'],['autoDrawSkill','Triệu hồi kỹ năng'],['autoDrawPet','Triệu hồi thú cưng'],['autoPath','Con đường'],['autoPray','Cầu nguyện']]]
   ];
   const fateGroup = [['autoFate','Triệu hồi Võ Hồn'],['autoFateTower','Leo tháp'],['autoFateLevel','Nâng cấp Võ Hồn đang trang bị'],['autoFateFusion','Tự chế Võ Hồn hồng']];
@@ -69,7 +69,7 @@
     paused: saved.paused === true, minimized: saved.minimized === true,
     useGems: false
   };
-  const upgrades = ['autoSkills','autoPets','autoLamp','autoEnhance','autoScience','autoRelic','autoFurnace','autoMount','autoArtifact','autoTitle'];
+  const upgrades = ['autoSkills','autoPets','autoLamp','autoEnhance','autoScience','autoRelic','autoFurnace','autoMount','autoMountTalent','autoArtifact','autoTitle','autoStarTower','autoBadge'];
   for (const key of flags) state[key] = saved[key] === true;
   const previous = saved;
   for (const [key,pool] of [['autoDrawSkill','1'],['autoDrawPet','2']]) {
@@ -831,12 +831,9 @@ main{touch-action:pan-y}
         delete sci.blocked[id];
       } catch {}
     };
-    // ----- Trồng trọt -----
+    // ----- Trồng trọt (dùng lại logic bản cũ) -----
     const setLand = (l) => {
-      if (l && l.id != null) {
-        farm.lands[l.id] = l;
-        if (farm.pending?.land_id === l.id) farm.pending = null;
-      }
+      if (l && l.id != null) farm.lands[l.id] = l;
     };
     onFarmInfoS2C = (msg) => {
       try {
@@ -848,9 +845,9 @@ main{touch-action:pan-y}
         }
       } catch {}
     };
-    onFarmPlantS2C = (msg) => { try { if (!msg) return; if (msg.code) { farm.pending = null; farm.cooldownUntil = Date.now() + 2500; return; } if (msg.new_land) setLand(msg.new_land); } catch {} };
-    onFarmHarvestS2C = (msg) => { try { if (!msg) return; if (msg.code) { farm.pending = null; farm.cooldownUntil = Date.now() + 2500; return; } if (msg.new_land) setLand(msg.new_land); } catch {} };
-    onFarmPickS2C = (msg) => { try { if (!msg) return; if (msg.code) { farm.pending = null; farm.cooldownUntil = Date.now() + 2500; return; } if (msg.new_land) setLand(msg.new_land); } catch {} };
+    onFarmPlantS2C = (msg) => { try { if (!msg) return; if (msg.code) { farm.cooldownUntil = Date.now() + 2500; return; } if (msg.new_land) setLand(msg.new_land); } catch {} };
+    onFarmHarvestS2C = (msg) => { try { if (!msg) return; if (msg.code) { farm.cooldownUntil = Date.now() + 2500; return; } if (msg.new_land) setLand(msg.new_land); } catch {} };
+    onFarmPickS2C = (msg) => { try { if (!msg) return; if (msg.code) { farm.cooldownUntil = Date.now() + 2500; return; } if (msg.new_land) setLand(msg.new_land); } catch {} };
     onFarmFertilizeS2C = (msg) => {
       try {
         if (!msg) return;
@@ -1392,6 +1389,9 @@ main{touch-action:pan-y}
   }
   const newLevel = () => ({items:{},pending:null,lastReq:0,next:0,blocked:{}});
   const levels = {skill:newLevel(),pet:newLevel(),lamp:newLevel(),mount:newLevel(),artifact:newLevel(),title:newLevel(),ok:0};
+  levels.stower = {...newLevel(), level:0, exp:0, loaded:false};
+  levels.badge = {...newLevel(), map:{}, loaded:false};
+  levels.mountTalent = {...newLevel(), info:null, loaded:false};
   const freshRewards = () => ({tasks:{},taskReq:0,points:0,boxes:{},days:[],day:0,cards:[],achievement:null,mail:null});
   const rewards = freshRewards();
   const claim = {};
@@ -1424,6 +1424,64 @@ main{touch-action:pan-y}
     listen('role.role_info_change_s2c',m=>roleInfo(m.change_list?.kv));
     listen('equip.equip_box_open_s2c',m=>{ equip.lamp.lastOpenAt = Date.now(); openedGear([m.equip_id]); });
     listen('equip.equip_box_open_all_s2c',m=>{ equip.lamp.lastOpenAt = Date.now(); openedGear(m.equip_ids); });
+    // Tháp Sao
+    listen('home.home_star_tower_info_s2c',m=>{
+      const l=levels.stower;
+      l.level = Number(m?.level)||0;
+      l.exp = Number(m?.exp)||0;
+      l.loaded = true;
+      if (l.pending) {
+        if (l.level > l.pending.lv) upgraded(l);
+        else { l.pending=null; l.next=Date.now()+300; }
+      }
+    });
+    // Huy hiệu
+    listen('badge_dungeon.badge_info_s2c',m=>{
+      const l=levels.badge, map={};
+      for (const row of (m?.level_list||[])) if (row && row.type != null) map[Number(row.type)] = Number(row.level)||1;
+      l.map=map; l.loaded=true;
+      if (l.pending) {
+        const nv = map[l.pending.id]||0;
+        if (nv > l.pending.lv) upgraded(l);
+        else { l.pending=null; l.next=Date.now()+300; }
+      }
+    });
+    listen('badge_dungeon.badge_level_s2c',m=>{
+      const l=levels.badge, b=m?.badge;
+      if (!b || b.type == null) return;
+      const type=Number(b.type);
+      l.map=l.map||{};
+      const old=Number(l.map[type])||0;
+      l.map[type]=Math.max(old,Number(b.level)||0);
+      l.loaded=true;
+      if (l.pending && l.pending.id===type) {
+        if (l.map[type] > l.pending.lv) { upgraded(l); closeResult('BadgeUpgradeSuccessView','autoBadge'); }
+        else { l.pending=null; l.next=Date.now()+300; }
+      }
+    });
+    // Talent thú cưỡi
+    listen('mount.mount_info_s2c',m=>{
+      const l=levels.mountTalent;
+      l.info=m; l.loaded=true;
+      if (l.pending) { l.pending=null; l.next=Date.now()+300; }
+    });
+    listen('mount.mount_talent_up_s2c',m=>{
+      const l=levels.mountTalent;
+      if (!m) return;
+      if (Number(m.is_succ) === 0) {
+        const info=l.info||{};
+        const list=Array.isArray(info.talent_list)?info.talent_list:[];
+        const tid=Number(m.talent_id), tlv=Number(m.talent_lev)||0;
+        const row=list.find(x=>Number(x?.k)===tid);
+        if (row) row.v=tlv; else list.push({k:tid,v:tlv});
+        info.talent_list=list; l.info=info; l.loaded=true;
+        if (l.pending) upgraded(l);
+        closeResult('EnableResultView','autoMountTalent');
+      } else if (l.pending) {
+        l.blocked[l.pending.id]=Date.now()+5000;
+        l.pending=null; l.next=Date.now()+600;
+      }
+    });
     listen('home.home_farm_statue_tab_use_s2c',m=>{ if (pray.info && +m.tab > 0) pray.info.tab = +m.tab; });
     listen('task.task_all_s2c',m=>updateTasks(m.task_list,true));
     listen('task.task_update_s2c',m=>updateTasks(m.task_list,false));
@@ -1636,6 +1694,60 @@ main{touch-action:pan-y}
     const lv = +l.info.level, cfg = window.configAdventure_level?.getDataByKey(lv);
     if (!(cfg?.next_id>0) || !Array.isArray(cfg.task_group) || !cfg.task_group.every(id=>[2,3].includes(rewards.tasks['3:'+id]))) return;
     spend(l,'title',lv,'adventure_title.adventure_title_level_up_c2s',{});
+  }
+  function starTowerTick() {
+    const now = Date.now(), l = levels.stower;
+    if (!ready(l,'home.home_star_tower_info_c2s',now)) return;
+    if (!l.loaded) return;
+    const table = window.configStartower_level;
+    if (!table?.getDataByKey || !table?.getDatas) return;
+    const rows = table.getDatas();
+    const lv = Number(l.level)||0, exp = Number(l.exp)||0;
+    if (lv >= rows.length) { l.next = now + 1200; return; }
+    const row = table.getDataByKey(lv + 1) || rows[lv];
+    if (!row || !Array.isArray(row.cost) || row.cost.length < 2) { l.next = now + 1000; return; }
+    const gid = Number(row.cost[0]), need = Math.max(0, Number(row.cost[1]) - exp);
+    if (getCount(gid) < need) { l.next = now + 700; return; }
+    spend(l, lv, lv, 'home.home_star_tower_upgrade_c2s', {type: 2});
+  }
+  function badgeTick() {
+    const now = Date.now(), l = levels.badge;
+    if (!ready(l,'badge_dungeon.badge_info_c2s',now)) return;
+    if (!l.loaded) return;
+    const table = window.configBadge;
+    if (!table?.getDatas || !table?.getDataByKeys) return;
+    const map = l.map || {};
+    const ids = [...new Set(table.getDatas().map(r => Number(r?.badge_id)).filter(Boolean))];
+    for (const id of ids) {
+      if ((l.blocked[id]||0) > now) continue;
+      const cur = Number(map[id]) || 1;
+      const next = table.getDataByKeys('badge_id', id, 'level', cur + 1);
+      if (!next) continue;
+      const cost = next.expend_goods;
+      if (!Array.isArray(cost) || !cost.length || !afford(cost)) continue;
+      spend(l, id, cur, 'badge_dungeon.badge_level_c2s', {type: id});
+      return;
+    }
+    l.next = now + 600;
+  }
+  function mountTalentTick() {
+    const now = Date.now(), l = levels.mountTalent;
+    if (!ready(l,'mount.mount_info_c2s',now)) return;
+    if (!l.loaded || !l.info) return;
+    const info = l.info;
+    const list = Array.isArray(info.talent_list) ? info.talent_list : [];
+    let total = 0;
+    for (const row of list) total += Number(row?.v) || 0;
+    const table = window.configMount_abilitycost;
+    if (!table?.getDataByKey || !table?.getDatas) return;
+    const rows = table.getDatas();
+    const max = Number(rows[rows.length - 1]?.total_level) || 0;
+    if (total >= max) { l.next = now + 1200; return; }
+    const row = table.getDataByKey(total);
+    const cost = row?.cost;
+    if (!Array.isArray(cost) || !cost.length || !afford(cost)) { l.next = now + 600; return; }
+    if ((l.blocked[0]||0) > now) { l.next = now + 600; return; }
+    spend(l, 0, total, 'mount.mount_talent_up_c2s', {type: 0});
   }
   function autoEnhanceTick() {
     const now = Date.now();
@@ -2237,13 +2349,11 @@ main{touch-action:pan-y}
       if (!c || blocked(l.id)) continue;
       const st = Number(c.state);
       if (st === 2) {
-        farm.pending = { land_id: l.id, at: now };
         farm.cooldownUntil = now + 160;
         try { nm.send('home.home_farm_pick_c2s', { role_id: 0, land_id: l.id }); } catch {}
         return;
       }
       if (st === 4) {
-        farm.pending = { land_id: l.id, at: now };
         farm.cooldownUntil = now + 160;
         try { nm.send('home.home_farm_harvest_c2s', { land_id: l.id }); } catch {}
         return;
@@ -2291,7 +2401,6 @@ main{touch-action:pan-y}
       if (!l || blocked(l.id)) continue;
       const c = cropOf(l);
       if (c && Number(c.state) !== 0) continue;
-      farm.pending = { land_id: l.id, at: now };
       farm.cooldownUntil = now + 180;
       try { nm.send('home.home_farm_plant_c2s', { seed_id: seed, land_id: l.id }); } catch {}
       return;
@@ -3229,6 +3338,9 @@ main{touch-action:pan-y}
     ['autoMount',()=>expTick('mount'),()=>levels.mount.next],
     ['autoArtifact',()=>expTick('artifact'),()=>levels.artifact.next],
     ['autoTitle',titleTick,()=>levels.title.next],
+    ['autoStarTower',starTowerTick,()=>levels.stower.next],
+    ['autoMountTalent',mountTalentTick,()=>levels.mountTalent.next],
+    ['autoBadge',badgeTick,()=>levels.badge.next],
     ['autoEnhance',autoEnhanceTick,()=>coll.lastEnhanceAt+280],
     ['autoMine',autoMineTick,()=>mine.cooldownUntil],
     ['autoScience',autoScienceTick,()=>sci.cooldownUntil],
