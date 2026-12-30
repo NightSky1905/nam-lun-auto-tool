@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nấm Lùn · Lite
 // @namespace    mush.redeem.lite
-// @version      2.3.0
+// @version      2.4.0
 // @description  Tự động hóa, tốc độ trận, chỉ số chiến đấu và đồ họa nhẹ cho Nấm Lùn.
 // @updateURL    https://raw.githubusercontent.com/NightSky1905/nam-lun-auto-tool/main/Nam-Lun-Lite.user.js
 // @downloadURL  https://raw.githubusercontent.com/NightSky1905/nam-lun-auto-tool/main/Nam-Lun-Lite.user.js
@@ -1372,7 +1372,10 @@ main{touch-action:pan-y}
       const id = +(kind==='skill' ? row.skill_id : row.pet_id), lv = +(kind==='skill' ? row.skill_lv : row.level);
       if (!(id>0 && Number.isInteger(lv))) continue;
       if (lv>0) l.items[id] = lv; else delete l.items[id];
-      if (l.pending?.id === id && lv > l.pending.lv) {
+      const p = l.pending;
+      const match = p && (p.ids ? p.ids.includes(id) : p.id === id);
+      const before = p && p.levels ? p.levels[id] : p?.lv;
+      if (match && before != null && lv > before) {
         upgraded(l);
         if (kind==='skill') closeResult('SkillUpgradeFinishView','autoSkills');
         else closeResult('PetUpgradeFinishView','autoPets');
@@ -1411,16 +1414,21 @@ main{touch-action:pan-y}
     const table = skill ? window.configSkill_level : window.configPetlevel;
     if (!table?.getDataByKeys) return;
     const ids = Object.keys(l.items).map(Number);
-    for (let n=0;n<ids.length;n++) {
-      const index = ((l.cursor || 0)+n)%ids.length, id = ids[index], lv = l.items[id];
+    const up = [], levelsMap = {};
+    for (const id of ids) {
+      const lv = l.items[id];
       if (l.blocked[id] > now) continue;
       const cfg = table.getDataByKeys('id',id,'level',lv+1);
       if (!afford(cfg?.expend)) continue;
-      l.cursor = index+1;
-      if (skill) spend(l,id,lv,'skill.skill_lv_c2s',{skill_ids:[id]});
-      else spend(l,id,lv,'pet.pet_levup_c2s',{pet_id:id});
-      return;
+      up.push(id);
+      levelsMap[id] = lv;
     }
+    if (!up.length) { l.next = now + 400; return; }
+    // Dùng nút nâng cấp nhanh ingame: kỹ năng gửi cả danh sách, thú cưng gửi pet_id 0
+    l.pending = {id: up[0], lv: levelsMap[up[0]], ids: up, levels: levelsMap, at: now};
+    levels.spendAt = now + 180;
+    if (skill) window.netManager.send('skill.skill_lv_c2s', {skill_ids: up});
+    else window.netManager.send('pet.pet_levup_c2s', {pet_id: 0});
   }
   function lampTick() {
     const now = Date.now(), l = levels.lamp;
@@ -1444,7 +1452,8 @@ main{touch-action:pan-y}
     if (!(lv>0 && exp>=0)) return;
     const cost = +table?.getDataByKey(lv+1)?.expend_exp - exp;
     if (!Number.isSafeInteger(cost) || cost<=0 || !afford([[mount?1008:1017,cost]])) return;
-    spend(l,kind,lv,`${kind}.${kind}_levup_c2s`,{type:0,cost});
+    // Nút nâng cấp nhanh ingame: type 1 tự tiêu hao đúng vật liệu cần thiết
+    spend(l,kind,lv,`${kind}.${kind}_levup_c2s`,{type:1,cost:0});
   }
   function titleTick() {
     const now = Date.now(), l = levels.title;
