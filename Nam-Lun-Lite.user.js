@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nấm Lùn · Lite
 // @namespace    mush.redeem.lite
-// @version      2.6.0
+// @version      2.7.0
 // @description  Tự động hóa, tốc độ trận, chỉ số chiến đấu và đồ họa nhẹ cho Nấm Lùn.
 // @updateURL    https://raw.githubusercontent.com/NightSky1905/nam-lun-auto-tool/main/Nam-Lun-Lite.user.js
 // @downloadURL  https://raw.githubusercontent.com/NightSky1905/nam-lun-auto-tool/main/Nam-Lun-Lite.user.js
@@ -1119,7 +1119,13 @@ main{touch-action:pan-y}
             const id = row && typeof row === 'object' ? row.id : row;
             if (id != null) delete fate.items[id];
           }
-        } else applyFateList(msg.fate_list, false);
+        } else {
+          applyFateList(msg.fate_list, false);
+          if (fate.fusionPending?.type === 'convert' && Array.isArray(msg.fate_list) && msg.fate_list.length) {
+            fate.fusionPending = null;
+            fate.fusionCooldown = Date.now() + 300;
+          }
+        }
       } catch {}
     };
     onFatePosUpdateS2C = (msg) => { try { if (msg) applyFatePos(msg.fate_pos_list); } catch {} };
@@ -2565,11 +2571,78 @@ main{touch-action:pan-y}
       }
       if (pick) break;
     }
-    if (!pick) { fate.fusionCooldown = now + 700; return; }
-    const ids = [pick.a.id, pick.b.id];
-    fate.fusionPending = { at: now, ids, recipe: pick.recipeId };
-    fate.fusionCooldown = now + 600;
-    try { nm.send('fate.fate_fusion_c2s', { target_id: pick.recipeId, id_list: ids }); }
+    if (pick) {
+      const ids = [pick.a.id, pick.b.id];
+      fate.fusionPending = { at: now, ids, recipe: pick.recipeId };
+      fate.fusionCooldown = now + 600;
+      try { nm.send('fate.fate_fusion_c2s', { target_id: pick.recipeId, id_list: ids }); }
+      catch { fate.fusionPending = null; }
+      return;
+    }
+    // Không có cặp Võ Hồn sẵn: tự dùng vật phẩm chuyển đổi loại 20 để lấy Võ Hồn còn thiếu
+    const goodsTable = window.configGoods;
+    if (!goodsTable || typeof goodsTable.getDataByKey !== 'function' || typeof goodsTable.getDatas !== 'function') {
+      fate.fusionCooldown = now + 700;
+      return;
+    }
+    if (!fate.boxCache || fate.boxCache.table !== goodsTable) {
+      const list = [];
+      for (const g of goodsTable.getDatas()) {
+        if (!g || Number(g.type) !== 20 || !Array.isArray(g.effect)) continue;
+        const opts = [];
+        for (const row of g.effect) {
+          if (!Array.isArray(row)) continue;
+          const optId = Number(row[0]);
+          const og = goodsTable.getDataByKey(optId);
+          const eff = og && Array.isArray(og.effect) ? og.effect : null;
+          if (!eff || eff[0] == null) continue;
+          opts.push({ optId, cfgId: Number(eff[0]) });
+        }
+        if (opts.length) list.push({ boxId: g.id, opts });
+      }
+      fate.boxCache = { table: goodsTable, list };
+    }
+    const boxes = (fate.boxCache.list || []).filter((b) => getCount(b.boxId) > 0);
+    if (!boxes.length) { fate.fusionCooldown = now + 700; return; }
+    const findOpt = (cfgId) => {
+      for (const b of boxes) {
+        for (const o of b.opts) if (o.cfgId === cfgId) return { boxId: b.boxId, optId: o.optId };
+      }
+      return null;
+    };
+    let conv = null;
+    for (const recipe of table.getDatas()) {
+      if (!recipe || !Array.isArray(recipe.material_fate_id)) continue;
+      for (const pair of recipe.material_fate_id) {
+        if (!Array.isArray(pair) || pair.length < 2) continue;
+        const a = Number(pair[0]), b = Number(pair[1]);
+        const ca = (byCfg.get(a) || []).length;
+        const cb = (byCfg.get(b) || []).length;
+        let needCfg = 0;
+        if (a === b) {
+          if (ca === 1) needCfg = a;
+          else if (ca === 0) {
+            const src = findOpt(a);
+            if (!src || getCount(src.boxId) < 2) continue;
+            needCfg = a;
+          } else continue;
+        } else if (ca > 0 && cb === 0) needCfg = b;
+        else if (ca === 0 && cb > 0) needCfg = a;
+        else if (ca === 0 && cb === 0) {
+          if (!findOpt(a) || !findOpt(b)) continue;
+          needCfg = a;
+        } else continue;
+        const src = findOpt(needCfg);
+        if (!src || getCount(src.boxId) <= 0) continue;
+        conv = { boxId: src.boxId, optId: src.optId, cfgId: needCfg };
+        break;
+      }
+      if (conv) break;
+    }
+    if (!conv) { fate.fusionCooldown = now + 900; return; }
+    fate.fusionPending = { type: 'convert', at: now, ...conv };
+    fate.fusionCooldown = now + 900;
+    try { nm.send('goods.goods_use_c2s', { goods_id: conv.boxId, num: 1, choose_gtid: conv.optId, choose_use: 0 }); }
     catch { fate.fusionPending = null; }
   };
 
