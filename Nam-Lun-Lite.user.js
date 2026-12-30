@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nấm Lùn · Lite
 // @namespace    mush.redeem.lite
-// @version      2.8.1
+// @version      2.9.0
 // @description  Tự động hóa, tốc độ trận, chỉ số chiến đấu và đồ họa nhẹ cho Nấm Lùn.
 // @updateURL    https://raw.githubusercontent.com/NightSky1905/nam-lun-auto-tool/main/Nam-Lun-Lite.user.js
 // @downloadURL  https://raw.githubusercontent.com/NightSky1905/nam-lun-auto-tool/main/Nam-Lun-Lite.user.js
@@ -61,6 +61,7 @@
     fateMode: ['1','10'].includes(saved.fateMode) ? saved.fateMode : 'auto',
     fateDType: number(saved.fateDType, 1, 1, 3), fateDismantle: saved.fateDismantle === true,
     pathKeep: list('pathKeep'), prayKeep: list('prayKeep'),
+    fateKeep: (() => { const a = saved.fateKeep ?? old.fateKeep; return Array.isArray(a) ? [...new Set(a.map(String).filter(Boolean))] : []; })(),
     profile: ['lite','original'].includes(saved.profile) ? saved.profile : 'minimum',
     dimBattle: saved.dimBattle !== false, lessFx: saved.lessFx !== false,
     speedMult: mult(saved.speedMult ?? old.speedMult, 1, 50),
@@ -227,6 +228,10 @@ main{touch-action:pan-y}
             </div>
             <p id="keepNote" role="status">Chỉ thêm thuộc tính có trong dữ liệu game. Các lựa chọn cũ vẫn được giữ.</p>
             <p>Chọn thuộc tính muốn giữ, rồi bật Con đường hoặc Cầu nguyện ở mục Tự động. Quay lại sẽ tốn nguyên liệu và có thể đổi các dòng chưa khóa.</p>
+            <h2>Chế Võ Hồn <span id="fateKeepCount"></span></h2>
+            <p>Chọn buff Võ Hồn muốn giữ khi chế. Khi ghép ra buff mới, script ưu tiên giữ buff có trong danh sách; cùng danh sách thì chọn phẩm chất cao hơn.</p>
+            <input type="search" id="fateKeepQuery" aria-label="Tìm buff Võ Hồn" placeholder="Tìm buff Võ Hồn…">
+            <div class="buffs" id="fateKeep">Đang chờ dữ liệu game…</div>
             ${[['pathKeep','Con đường sinh mệnh'],['prayKeep','Cầu nguyện']].map(([id,l])=>`
               <h2>${l} <span id="${id}Count"></span></h2>
               <input type="search" id="${id}Query" aria-label="Tìm buff ${l}" placeholder="Tìm thuộc tính…">
@@ -2576,13 +2581,25 @@ main{touch-action:pan-y}
   // ============================================================
   // VÕ HỒN: nâng cấp Võ Hồn đang trang bị + tự chế Võ Hồn hồng
   // ============================================================
+  const fateSkillCfg = (skill) => {
+    try {
+      if (!skill || skill.skill_id == null) return null;
+      return window.configSkill?.getDataByKey?.(skill.skill_id) || null;
+    } catch { return null; }
+  };
   const fateSkillQuality = (skill) => {
     try {
       if (!skill) return 0;
       if (skill.skill_id == null) return Number(skill.quality) || 0;
-      const cfg = window.configSkill?.getDataByKey?.(skill.skill_id);
+      const cfg = fateSkillCfg(skill);
       return Number(cfg?.quality) || Number(skill.quality) || 0;
     } catch { return 0; }
+  };
+  const fateSkillName = (skill) => {
+    try {
+      const cfg = fateSkillCfg(skill);
+      return cfg?.name ? String(cfg.name) : '';
+    } catch { return ''; }
   };
   const fateRequestInfo = (now, force = false) => {
     if (!force && now - (fate.infoReq || 0) < (fate.infoLoaded ? 12000 : 4000)) return;
@@ -2637,7 +2654,15 @@ main{touch-action:pan-y}
       fate.fusionChoice = null;
       const oldQ = fateSkillQuality(c.old_fate?.skill);
       const newQ = fateSkillQuality(c.new_fate?.skill);
-      const choose = newQ > oldQ ? 0 : 1;
+      const keep = new Set((state.fateKeep || []).map(String));
+      const oldName = fateSkillName(c.old_fate?.skill);
+      const newName = fateSkillName(c.new_fate?.skill);
+      const oldKeep = keep.size > 0 && oldName && keep.has(oldName);
+      const newKeep = keep.size > 0 && newName && keep.has(newName);
+      let choose;
+      if (oldKeep !== newKeep) choose = newKeep ? 0 : 1;
+      else if (newQ !== oldQ) choose = newQ > oldQ ? 0 : 1;
+      else choose = oldKeep ? 1 : 1;
       fate.fusionPending = { at: now, choice: true };
       fate.fusionCooldown = now + 500;
       closeResult('FateMergeChooseView','autoFateFusion');
@@ -2667,7 +2692,10 @@ main{touch-action:pan-y}
       if (!byCfg.has(cfgId)) byCfg.set(cfgId, []);
       byCfg.get(cfgId).push(it);
     }
-    for (const arr of byCfg.values()) arr.sort((a, b) => (Number(a.lv) || 0) - (Number(b.lv) || 0) || Number(a.id) - Number(b.id));
+    const keepNames = new Set((state.fateKeep || []).map(String));
+    const keepRank = (it) => keepNames.size && fateSkillName(it?.skill) && keepNames.has(fateSkillName(it.skill)) ? 1 : 0;
+    for (const arr of byCfg.values()) arr.sort((a, b) =>
+      keepRank(b) - keepRank(a) || (Number(a.lv) || 0) - (Number(b.lv) || 0) || Number(a.id) - Number(b.id));
     let pick = null;
     for (const recipe of table.getDatas()) {
       if (!recipe || !Array.isArray(recipe.material_fate_id)) continue;
@@ -3057,6 +3085,53 @@ main{touch-action:pan-y}
       save();
     });
   }
+  countKept('fateKeep');
+  on($('fateKeepQuery'),'input',()=>filter('fateKeep'));
+  on($('fateKeep'),'change',({target})=>{
+    if (!target || target.type !== 'checkbox') return;
+    const name = String(target.value || '');
+    const set = new Set(state.fateKeep || []);
+    if (target.checked) set.add(name); else set.delete(name);
+    state.fateKeep = [...set];
+    countKept('fateKeep');
+    save();
+  });
+  let fateKeepSig = '';
+  function refreshFateKeep() {
+    const table = window.configFate_fusion;
+    const skills = window.configSkill;
+    const container = $('fateKeep');
+    if (!table?.getDatas || !skills?.getDataByKey || !container) return;
+    const names = new Set();
+    for (const recipe of table.getDatas()) {
+      for (const entry of (recipe?.passive_skill_group || [])) {
+        const rawId = Array.isArray(entry?.[0]) ? entry[0][0] : entry?.[0];
+        const id = Number(rawId);
+        if (!id) continue;
+        let skill = null;
+        try { skill = skills.getDataByKey(id); } catch {}
+        if (skill?.name) names.add(String(skill.name));
+      }
+    }
+    if (!names.size) return;
+    const arr = [...names].sort((a,b) => a.localeCompare(b,'vi'));
+    const signature = arr.join('|');
+    if (signature === fateKeepSig && container.children.length) return;
+    fateKeepSig = signature;
+    const selected = new Set(state.fateKeep || []);
+    const fragment = document.createDocumentFragment();
+    for (const name of arr) {
+      const label = document.createElement('label'), input = document.createElement('input');
+      input.type = 'checkbox';
+      input.value = name;
+      input.checked = selected.has(name);
+      label.dataset.search = fold(name);
+      label.append(input,name);
+      fragment.append(label);
+    }
+    container.replaceChildren(fragment);
+    filter('fateKeep');
+  }
   function refreshLists() {
     if (state.minimized) return;
     if (!$('auto').hidden && state.autoFarm) {
@@ -3097,6 +3172,7 @@ main{touch-action:pan-y}
       $(id).replaceChildren(fragment);
       filter(id);
     }
+    refreshFateKeep();
   }
 
     const fireClick = (pt) => {
