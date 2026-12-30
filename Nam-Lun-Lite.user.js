@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nấm Lùn · Lite
 // @namespace    mush.redeem.lite
-// @version      2.9.0
+// @version      2.10.0
 // @description  Tự động hóa, tốc độ trận, chỉ số chiến đấu và đồ họa nhẹ cho Nấm Lùn.
 // @updateURL    https://raw.githubusercontent.com/NightSky1905/nam-lun-auto-tool/main/Nam-Lun-Lite.user.js
 // @downloadURL  https://raw.githubusercontent.com/NightSky1905/nam-lun-auto-tool/main/Nam-Lun-Lite.user.js
@@ -45,7 +45,7 @@
   };
   const groups = [
     ['Hằng ngày', [['autoClaim','Nhận tất cả'],['autoEquip','Tự mặc đồ'],['autoMine','Đào mỏ'],['autoFarm','Trồng trọt'],['autoDungeon','Phó bản']]],
-    ['Nâng cấp', [['autoSkills','Kỹ năng'],['autoPets','Thú cưng'],['autoLamp','Đèn thần'],['autoMount','Thú cưỡi'],['autoMountTalent','Talent thú cưỡi'],['autoArtifact','Thần khí'],['autoTitle','Danh hiệu'],['autoEnhance','Thư viện'],['autoRelic','Di vật'],['autoScience','Nghiên cứu'],['autoFurnace','Lò ma pháp'],['autoStarTower','Tháp Sao'],['autoBadge','Huy hiệu']]],
+    ['Nâng cấp', [['autoSkills','Kỹ năng'],['autoPets','Thú cưng'],['autoPetTalent','Thiên phú đồng hành'],['autoLamp','Đèn thần'],['autoMount','Thú cưỡi'],['autoMountTalent','Talent thú cưỡi'],['autoArtifact','Thần khí'],['autoTitle','Danh hiệu'],['autoEnhance','Thư viện'],['autoRelic','Di vật'],['autoScience','Nghiên cứu'],['autoFurnace','Lò ma pháp'],['autoStarTower','Tháp Sao'],['autoBadge','Huy hiệu']]],
     ['Tiện ích', [['autoSciSpeed','Tăng tốc nghiên cứu'],['autoDrawSkill','Triệu hồi kỹ năng'],['autoDrawPet','Triệu hồi thú cưng'],['autoPath','Con đường'],['autoPray','Cầu nguyện']]]
   ];
   const fateGroup = [['autoFate','Triệu hồi Võ Hồn'],['autoFateTower','Leo tháp'],['autoFateLevel','Nâng cấp Võ Hồn đang trang bị'],['autoFateFusion','Tự chế Võ Hồn hồng']];
@@ -70,7 +70,7 @@
     paused: saved.paused === true, minimized: saved.minimized === true,
     useGems: false
   };
-  const upgrades = ['autoSkills','autoPets','autoLamp','autoEnhance','autoScience','autoRelic','autoFurnace','autoMount','autoMountTalent','autoArtifact','autoTitle','autoStarTower','autoBadge'];
+  const upgrades = ['autoSkills','autoPets','autoPetTalent','autoLamp','autoEnhance','autoScience','autoRelic','autoFurnace','autoMount','autoMountTalent','autoArtifact','autoTitle','autoStarTower','autoBadge'];
   for (const key of flags) state[key] = saved[key] === true;
   const previous = saved;
   for (const [key,pool] of [['autoDrawSkill','1'],['autoDrawPet','2']]) {
@@ -585,7 +585,7 @@ main{touch-action:pan-y}
   const SPEED_GOODS = 1002;
   // Phó bản quét nhanh: type -> goods vé vào (ConfigGlobal.res_chapter)
   const DUNG_TICKET = { 2: 1003, 3: 1004, 9: 1011, 22: 1075, 57: 7004, 38: 1326 };
-  const DUNG_TYPES = [2, 3, 9, 22, 57, 38];
+  const DUNG_TYPES = [2, 3, 9, 22, 57];
   const dung = { list: {}, pending: null, blocked: {}, lastReq: 0, cooldownUntil: 0, lastEnterAt: 0, enterBlocked: {} };
   const FATE_TOWER_TYPE = 11;
   const tower = { pending: null, blockedUntil: 0, cooldownUntil: 0, lastReq: 0, lastEnterAt: 0 };
@@ -1000,7 +1000,9 @@ main{touch-action:pan-y}
             slot_id: n.slot_id,
             is_lock: Number(n.is_lock) || 0,
             entry_id: Number(n.entry_id) || 0,
-            new_entry_id: Number(n.new_entry_id) || 0
+            entry_val: Number(n.entry_attr_value) || 0,
+            new_entry_id: Number(n.new_entry_id) || 0,
+            new_val: Number(n.new_entry_attr_value) || 0
           };
         }
       }
@@ -1397,6 +1399,7 @@ main{touch-action:pan-y}
   levels.stower = {...newLevel(), level:0, exp:0, loaded:false};
   levels.badge = {...newLevel(), map:{}, loaded:false};
   levels.mountTalent = {...newLevel(), info:null, loaded:false};
+  levels.petTalent = {...newLevel(), pets:{}, loaded:false, maxByTable:null};
   const freshRewards = () => ({tasks:{},taskReq:0,points:0,boxes:{},days:[],day:0,cards:[],achievement:null,mail:null});
   const rewards = freshRewards();
   const claim = {};
@@ -1534,6 +1537,37 @@ main{touch-action:pan-y}
     listen('pet.pet_list_s2c',m=>cards('pet',m.pet_list,true));
     listen('pet.pet_update_s2c',m=>cards('pet',m.pet_list,false));
     listen('pet.pet_unlock_s2c',m=>cards('pet',[{pet_id:m.pet_id,level:1}],false));
+    // Thiên phú đồng hành: lưu full pet rows + proficiency
+    const applyPetTalentRows = (rows, full) => {
+      const l = levels.petTalent;
+      if (!Array.isArray(rows) || !rows.length) return;
+      if (full) l.pets = {};
+      for (const row of rows) {
+        if (!row || row.pet_id == null) continue;
+        if (row.proficiency || full) l.pets[row.pet_id] = row;
+        else if (l.pets[row.pet_id]) l.pets[row.pet_id] = {...l.pets[row.pet_id], ...row};
+        else l.pets[row.pet_id] = row;
+        l.loaded = true;
+      }
+      const p = l.pending;
+      if (p) {
+        const pet = l.pets[p.petId];
+        const prof = Array.isArray(pet?.proficiency) ? pet.proficiency.find(x=>Number(x.worker_type)===p.workType) : null;
+        if (prof && (Number(prof.proficiency_lv) > p.lv || Number(prof.proficiency_exp) > p.exp)) {
+          l.pending = null; l.waitAt = 0; l.next = Date.now()+180; levels.ok++;
+        }
+      } else if (l.waitAt) l.waitAt = 0;
+    };
+    listen('pet.pet_list_s2c',m=>applyPetTalentRows(m.pet_list,true));
+    listen('pet.pet_update_s2c',m=>applyPetTalentRows(m.pet_list,false));
+    listen('pet.pet_work_data_update_s2c',m=>applyPetTalentRows(m.pet_list,false));
+    listen('worker_base.worker_base_add_proficiency_exp_s2c',m=>{
+      const l = levels.petTalent;
+      if (!l.pending) return;
+      if (m?.pet_id == null || Number(m.pet_id) === Number(l.pending.petId)) {
+        l.pending = null; l.waitAt = Date.now()+1500; l.next = Date.now()+250; l.lastReq = 0; levels.ok++;
+      }
+    });
     listen('equip.equip_box_info_s2c',m=>{
       if (!(m.lv > 0 && m.exp >= 0)) return;
       const l = levels.lamp;
@@ -1760,6 +1794,60 @@ main{touch-action:pan-y}
     if ((l.blocked[0]||0) > now) { l.next = now + 600; return; }
     spend(l, 0, total, 'mount.mount_talent_up_c2s', {type: 0});
   }
+  function petTalentTick() {
+    const now = Date.now(), l = levels.petTalent;
+    if (!ready(l,'pet.pet_list_c2s',now)) return;
+    if (!l.loaded) return;
+    if (l.waitAt && now < l.waitAt) { l.next = l.waitAt; return; }
+    const table = window.configPet_proficiency;
+    const per = Number(window.configGoods?.getDataByKey?.(1292)?.effect?.[0]) || 2500;
+    const have = getCount(1292);
+    if (have <= 0) { l.next = now + 1000; return; }
+    if (!l.maxByTable || l.maxByTable.table !== table) {
+      const max = {};
+      for (const r of (table?.getDatas?.() || [])) {
+        const id = Number(r?.id), lv = Number(r?.level) || 0, exp = Number(r?.exp) || 0;
+        if (!id) continue;
+        const m = max[id] || (max[id] = {lv:0, exp:0});
+        if (lv > m.lv) m.lv = lv;
+        if (exp > m.exp) m.exp = exp;
+      }
+      l.maxByTable = {table, max};
+    }
+    const max = l.maxByTable.max;
+    const petCfg = window.configPet;
+    for (const pid of Object.keys(l.pets)) {
+      const pet = l.pets[pid];
+      const types = new Set();
+      for (const p of (Array.isArray(pet?.proficiency) ? pet.proficiency : [])) {
+        const wt = Number(p?.worker_type); if (wt > 0) types.add(wt);
+      }
+      try {
+        const cfg = petCfg?.getDataByKey?.(Number(pid));
+        for (const row of (Array.isArray(cfg?.talent) ? cfg.talent : [])) {
+          if (Array.isArray(row) && Number(row[0]) > 0) types.add(Number(row[0]));
+        }
+      } catch {}
+      for (const wt of types) {
+        const mx = max[wt]; if (!mx) continue;
+        const prof = (Array.isArray(pet?.proficiency) ? pet.proficiency : []).find(x=>Number(x.worker_type)===wt);
+        const lv = Number(prof?.proficiency_lv) || 1;
+        const exp = Number(prof?.proficiency_exp) || 0;
+        if (lv >= mx.lv || exp >= mx.exp) continue;
+        const key = pid + ':' + wt;
+        if ((l.blocked[key] || 0) > now) continue;
+        const need = Math.max(1, Math.ceil((mx.exp - exp) / per));
+        const num = Math.min(have, need);
+        if (!(num > 0)) continue;
+        l.pending = {id:key, petId:Number(pid), workType:wt, lv, exp, at:now};
+        l.next = now + 350;
+        try { window.netManager.send('worker_base.worker_base_add_proficiency_exp_c2s', {pet_id:Number(pid), work_type:wt, goods_num:num}); }
+        catch { l.pending = null; }
+        return;
+      }
+    }
+    l.next = now + 800;
+  }
   function autoEnhanceTick() {
     const now = Date.now();
     if (coll.pending) {
@@ -1938,15 +2026,20 @@ main{touch-action:pan-y}
   // ============================================================
   // AUTO PATH (Con đường sinh mệnh): giữ dòng đã khóa và thuộc tính đã chọn
   // ============================================================
-  const affixInfo = (id) => {
+  const pathAffix = (id) => {
     try {
       if (!id) return null;
-      const a = window.configPath_affix && window.configPath_affix.getDataByKey(id);
+      const a = window.configPath_affix?.getDataByKey?.(id);
       if (!a) return null;
-      return { attr: Number(a.attr_id) || 0, quality: Number(a.quality) || 0, value: Number(a.value) || 0 };
+      return { attr: Number(a.attr_id) || 0, quality: Number(a.quality) || 0 };
     } catch { return null; }
   };
-
+  const pathUpper = (trunkId, attrId) => {
+    try {
+      const row = window.configPath_upper_limit?.getDataByKeys?.("trunk_id", trunkId, "attr_id", attrId);
+      return Number(row?.upper_limit) || 0;
+    } catch { return 0; }
+  };
   const autoPathTick = () => {
     if (!state.autoPath || !canSend()) return;
     const nm = window.netManager;
@@ -1957,68 +2050,107 @@ main{touch-action:pan-y}
         path.pending = null;
         path.plans = {};
         path.lastReq = 0;
-        path.cooldownUntil = now+800;
+        path.cooldownUntil = now + 800;
       }
       return;
     }
     if (!state.pathKeep.length) return;
     if (now - path.lastReq > 20000) {
       path.lastReq = now;
-      try { nm.send('act2.act_path_info_c2s', {}); } catch {}
+      try { nm.send("act2.act_path_info_c2s", {}); } catch {}
     }
     if (now - bag.lastReq > 4000) requestBag();
     const keep = new Set((state.pathKeep || []).map(Number));
     const tabId = path.usePlan || 1;
     const plan = path.plans[tabId];
     if (!plan) return;
+    let maxQuality = 0;
+    try {
+      for (const r of (window.configPath_affix?.getDatas?.() || [])) maxQuality = Math.max(maxQuality, Number(r?.quality) || 0);
+    } catch {}
+    const scoreOf = (trunk, node, idKey, valKey) => {
+      const cfg = pathAffix(node[idKey]);
+      if (!cfg) return null;
+      const val = Number(node[valKey]) || 0;
+      const upper = pathUpper(trunk.path_id, cfg.attr);
+      const pct = upper > 0 ? val / upper : val;
+      return { ...cfg, val, pct, desired: keep.has(cfg.attr) };
+    };
+    const better = (a, b) => {
+      if (!a) return false;
+      if (!a.desired) return false;
+      if (!b || !b.desired) return true;
+      if (a.quality !== b.quality) return a.quality > b.quality;
+      return a.pct > b.pct + 1e-9;
+    };
     const trunkKeys = Object.keys(plan).sort((a, b) => Number(a) - Number(b));
     for (const pk of trunkKeys) {
       const trunk = plan[pk];
       const un = path.unlock[trunk.path_id];
       const openSlots = un && Array.isArray(un.node_list) ? un.node_list : [];
       if (!openSlots.length) continue;
-      // node active
       const nodes = [];
       for (const sid of openSlots) {
         const n = trunk.nodes[sid];
         if (n) nodes.push(n);
       }
-      if (!nodes.length) continue;
-      if (nodes.length !== openSlots.length || nodes.some(n=>n.entry_id && !affixInfo(n.entry_id))) continue;
-      const slot = nodes.find(n=>!n.is_lock && keep.has(affixInfo(n.entry_id)?.attr));
-      const lockChange = slot && {slot_id:slot.slot_id,is_lock:1};
-      if (lockChange) {
-        path.pending = { type: 'lock', at: now };
+      if (nodes.length !== openSlots.length || !nodes.length) continue;
+      if (nodes.some(n => n.entry_id && !pathAffix(n.entry_id))) continue;
+      const cur = nodes.map(n => scoreOf(trunk, n, "entry_id", "entry_val"));
+      const cand = nodes.map(n => scoreOf(trunk, n, "new_entry_id", "new_val"));
+      const allDesired = cur.every(c => c && c.desired);
+      let desiredLocks = [];
+      let action = "enlighten";
+      if (!allDesired) {
+        // Giai ?o?n 1: gi? c?c slot ?? ??ng buff, roll c?c slot c?n l?i
+        desiredLocks = cur.map(c => (c && c.desired) ? 1 : 0);
+        let replaceIdx = -1;
+        for (let i = 0; i < nodes.length; i++) {
+          if (!cand[i] || !cand[i].desired) continue;
+          if ((cur[i] && cur[i].desired) || nodes[i].is_lock) continue;
+          if (better(cand[i], cur[i])) { replaceIdx = i; break; }
+        }
+        action = replaceIdx >= 0 ? "replace" : "enlighten";
+      } else {
+        // Giai ?o?n 2: ?? buff r?i -> t?i ?u ch?t l??ng v? % cao nh?t cho slot y?u nh?t
+        let worst = 0;
+        for (let i = 1; i < nodes.length; i++) {
+          const a = cur[i], b = cur[worst];
+          if (a.quality < b.quality || (a.quality === b.quality && a.pct < b.pct - 1e-9)) worst = i;
+        }
+        if (cur[worst].quality >= maxQuality && cur[worst].pct >= 0.9999) continue;
+        desiredLocks = cur.map((_, i) => i === worst ? 0 : 1);
+        action = better(cand[worst], cur[worst]) ? "replace" : "enlighten";
+      }
+      // ??ng b? kh?a tr??c khi thay th? / roll
+      let mismatch = -1;
+      for (let i = 0; i < nodes.length; i++) {
+        const curLock = Number(nodes[i].is_lock) ? 1 : 0;
+        const wantLock = desiredLocks[i] ? 1 : 0;
+        if (curLock !== wantLock) { mismatch = i; break; }
+      }
+      if (mismatch >= 0) {
+        path.pending = { type: "lock", at: now };
         path.cooldownUntil = now + 180;
-        try { nm.send('act2.act_path_lock_c2s', { id: trunk.id, slot_id: lockChange.slot_id, is_lock: lockChange.is_lock }); }
+        try { nm.send("act2.act_path_lock_c2s", { id: trunk.id, slot_id: nodes[mismatch].slot_id, is_lock: desiredLocks[mismatch] ? 1 : 0 }); }
         catch { path.pending = null; }
         return;
       }
-      // 2) thay thế nếu có candidate tốt (thuộc danh sách giữ)
-      let goodCand = false;
-      for (const n of nodes) {
-        if (!n.new_entry_id) continue;
-        const ci = affixInfo(n.new_entry_id);
-        if (ci && keep.has(ci.attr) && !n.is_lock) { goodCand = true; break; }
-      }
-      if (goodCand) {
-        path.pending = { type: 'replace', at: now };
+      if (action === "replace") {
+        path.pending = { type: "replace", at: now };
         path.cooldownUntil = now + 220;
-        try { nm.send('act2.act_path_replace_c2s', { id: trunk.id }); }
+        try { nm.send("act2.act_path_replace_c2s", { id: trunk.id }); }
         catch { path.pending = null; }
         return;
       }
-      // 3) roll (cảm ứng) nếu còn slot chưa khóa
       let locked = 0;
       for (const n of nodes) if (n.is_lock) locked++;
-      if (locked >= openSlots.length) continue; // kín slot
-      const needRefresh = PATH_REFRESH_COST;
-      const needLock = PATH_LOCK_COST * locked;
-      if (getCount(PATH_REFRESH_GOODS) < needRefresh) continue;
-      if (needLock > 0 && getCount(PATH_LOCK_GOODS) < needLock) continue;
-      path.pending = { type: 'enlighten', at: now };
+      if (locked >= nodes.length) continue;
+      if (getCount(PATH_REFRESH_GOODS) < PATH_REFRESH_COST) continue;
+      if (locked > 0 && getCount(PATH_LOCK_GOODS) < PATH_LOCK_COST * locked) continue;
+      path.pending = { type: "enlighten", at: now };
       path.cooldownUntil = now + 650;
-      try { nm.send('act2.act_path_enlighten_c2s', { tab_id: tabId, path_cfg_id: trunk.path_id, path_id: trunk.id }); }
+      try { nm.send("act2.act_path_enlighten_c2s", { tab_id: tabId, path_cfg_id: trunk.path_id, path_id: trunk.id }); }
       catch { path.pending = null; }
       return;
     }
@@ -2426,7 +2558,7 @@ main{touch-action:pan-y}
       const ui = window.uiMgr;
       if (!ui || typeof ui.openView !== 'function') return false;
       const existing = typeof ui.getOpenView === 'function' ? ui.getOpenView('DungeonLevelView') : null;
-      if (existing) return false;
+      if (existing) { try { existing.close && existing.close(); } catch {} return 'closing'; }
       const view = ui.openView('DungeonLevelView', d);
       if (!view || !view.btnGoto) return false;
       try { view.data = d; } catch {}
@@ -2435,7 +2567,7 @@ main{touch-action:pan-y}
       later(() => {
         if (!state.autoDungeon || !canSend() || (ui.getOpenView && ui.getOpenView('DungeonLevelView') !== view)) return;
         try { view.btnGoto.emit('click'); } catch {}
-        later(() => { try { if (view.close) view.close(); } catch {} }, 700);
+        later(() => { try { if (view.close) view.close(); } catch {} }, 1000);
       }, 150);
       return true;
     } catch { return false; }
@@ -2462,8 +2594,13 @@ main{touch-action:pan-y}
       } else return;
     }
     if (now - bag.lastReq > 4000) requestBag();
-    for (let i = 0; i < DUNG_TYPES.length; i++) {
-      const type = DUNG_TYPES[i];
+    // Ưu tiên phó bản có tầng cao nhất trước
+    const types = Object.values(dung.list)
+      .map(d => Number(d?.type))
+      .filter(t => DUNG_TYPES.includes(t) && dung.list[t])
+      .sort((a, b) => (Number(dung.list[b]?.max_level)||0) - (Number(dung.list[a]?.max_level)||0));
+    for (let i = 0; i < types.length; i++) {
+      const type = types[i];
       const d = dung.list[type];
       if (!d) continue;
       if (dung.blocked[type] && dung.blocked[type] > now) continue;
@@ -2476,6 +2613,7 @@ main{touch-action:pan-y}
       // Luôn vào tầng cao nhất đang mở để leo max
       const ok = enterDungeonBattle(d, maxL);
       dung.lastEnterAt = now;
+      if (ok === 'closing') { dung.cooldownUntil = now + 500; return; }
       if (ok) { dung.cooldownUntil = now + 2000; return; }
       dung.enterBlocked[type] = now + 15000;
     }
@@ -3416,6 +3554,7 @@ main{touch-action:pan-y}
     ['autoClaim',autoClaimTick,()=>claim.next],
     ['autoSkills',()=>cardTick('skill'),()=>levels.skill.next],
     ['autoPets',()=>cardTick('pet'),()=>levels.pet.next],
+    ['autoPetTalent',petTalentTick,()=>levels.petTalent.next],
     ['autoLamp',lampTick,()=>levels.lamp.next],
     ['autoMount',()=>expTick('mount'),()=>levels.mount.next],
     ['autoArtifact',()=>expTick('artifact'),()=>levels.artifact.next],
