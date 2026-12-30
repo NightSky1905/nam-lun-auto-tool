@@ -1,0 +1,2834 @@
+// ==UserScript==
+// @name         Nấm Lùn · Lite
+// @namespace    mush.redeem.lite
+// @version      2.2.0
+// @description  Tự động hóa, tốc độ trận, chỉ số chiến đấu và đồ họa nhẹ cho Nấm Lùn.
+// @updateURL    https://raw.githubusercontent.com/NightSky1905/nam-lun-auto-tool/main/Nam-Lun-Lite.user.js
+// @downloadURL  https://raw.githubusercontent.com/NightSky1905/nam-lun-auto-tool/main/Nam-Lun-Lite.user.js
+// @match        https://221-132-19-173.sslip.io/54bc54059afb777bd5b9ae55f6ccfbda92297c134ca28dad42ca094803d4bd814d133f04811436a21a0958741a2789f721718157643d7c775a7d6df342f3376b/play*
+// @run-at       document-idle
+// @grant        none
+// @noframes
+// ==/UserScript==
+
+(() => {
+  'use strict';
+  if (location.origin + location.pathname !== 'https://221-132-19-173.sslip.io/54bc54059afb777bd5b9ae55f6ccfbda92297c134ca28dad42ca094803d4bd814d133f04811436a21a0958741a2789f721718157643d7c775a7d6df342f3376b/play') return;
+  const KEY = '__nam_lun_lite_v2__';
+  const OLD = '__redeem_ui_v1__';
+  window[KEY]?.destroy?.();
+  if (window[OLD]?.destroy) {
+    console.warn('Nấm Lùn Lite: hãy tắt bản cũ rồi tải lại trang.');
+    return;
+  }
+  const DEFAULT_CODES = [
+    'DENQUANG | Đèn Thần: 1000, Đá: 10000',
+    'BUATHANUY | Búa Thần Uy: 100000',
+    'DATHUCTINH | Thuỷ Tinh Thức Tỉnh: 100000',
+    'BANHRANG | Bánh Răng Tăng Cường: 100000'
+  ].join('\n');
+
+  const read = key => {
+    try { return JSON.parse(localStorage.getItem(key)) || {}; } catch { return {}; }
+  };
+  const saved = read(KEY);
+  const old = read(OLD);
+  const list = key => {
+    const a = saved[key] ?? old[key];
+    return Array.isArray(a) ? [...new Set(a.map(Number).filter(Number.isFinite))] : [];
+  };
+  const number = (x, d, min, max) => Number.isFinite(+x) && x !== '' ?
+    Math.min(max, Math.max(min, Math.trunc(+x))) : d;
+  const groups = [
+    ['Hằng ngày', [['autoClaim','Nhận tất cả'],['autoEquip','Tự mặc đồ'],['autoMine','Đào mỏ'],['autoFarm','Trồng trọt'],['autoDungeon','Phó bản']]],
+    ['Nâng cấp', [['autoSkills','Kỹ năng'],['autoPets','Thú cưng'],['autoLamp','Đèn thần'],['autoMount','Thú cưỡi'],['autoArtifact','Thần khí'],['autoTitle','Danh hiệu'],['autoEnhance','Thư viện'],['autoRelic','Di vật'],['autoScience','Nghiên cứu'],['autoFurnace','Lò ma pháp']]],
+    ['Tiện ích', [['autoSciSpeed','Tăng tốc nghiên cứu'],['autoDrawSkill','Triệu hồi kỹ năng'],['autoDrawPet','Triệu hồi thú cưng'],['autoPath','Con đường'],['autoPray','Cầu nguyện']]]
+  ];
+  const fateGroup = [['autoFate','Triệu hồi Võ Hồn'],['autoFateTower','Leo tháp']];
+  const flags = [...groups.flatMap(g => g[1]), ...fateGroup].map(row => row[0]);
+  const state = {
+    codesText: String(saved.codesText ?? old.codesText ?? DEFAULT_CODES),
+    delayStep: number(saved.delayStep, 260, 20, 60000),
+    delayClose: number(saved.delayClose, 450, 50, 60000),
+    delayCycle: number(saved.delayCycle, 500, 20, 60000),
+    maxCycles: number(saved.maxCycles, 1, 1, 100),
+    apiMode: saved.apiMode !== false, coords: saved.coords || {},
+    farmSeed: [101,102,103,105,106,107].includes(+saved.farmSeed) ? +saved.farmSeed : 0,
+    fateMode: ['1','10'].includes(saved.fateMode) ? saved.fateMode : 'auto',
+    fateDType: number(saved.fateDType, 1, 1, 3), fateDismantle: saved.fateDismantle === true,
+    pathKeep: list('pathKeep'), prayKeep: list('prayKeep'),
+    profile: ['lite','original'].includes(saved.profile) ? saved.profile : 'minimum',
+    dimBattle: saved.dimBattle !== false, lessFx: saved.lessFx !== false,
+    paused: saved.paused === true, minimized: saved.minimized === true,
+    useGems: false
+  };
+  const upgrades = ['autoSkills','autoPets','autoLamp','autoEnhance','autoScience','autoRelic','autoFurnace','autoMount','autoArtifact','autoTitle'];
+  for (const key of flags) state[key] = saved[key] === true;
+  const previous = saved;
+  for (const [key,pool] of [['autoDrawSkill','1'],['autoDrawPet','2']]) {
+    state[key] = previous[key] === true || (previous[key] == null && ['both',pool].includes(previous.autoDraw));
+  }
+  const enabled = key => key === 'autoDraw' ? state.autoDrawSkill || state.autoDrawPet : state[key] === true;
+  let disposed = false, saveId, picking = '', job, online = false;
+  const life = new AbortController();
+  const on = (node, type, fn, options) => node.addEventListener(type, fn, { ...options, signal: life.signal });
+  const root = document.createElement('div');
+  root.id = 'nam-lun-lite';
+  const shadow = root.attachShadow({mode:'open'});
+  const $ = id => shadow.getElementById(id);
+  const all = selector => shadow.querySelectorAll(selector);
+  const text = (node, value) => { if (node.textContent !== value) node.textContent = value; };
+  const message = value => text($('message'), value);
+  const reported = new Set();
+  const report = (label, err) => {
+    if (!reported.has(label)) {
+      reported.add(label);
+      console.warn('[Nấm Lùn Lite]', label, err?.name || 'Lỗi');
+      message('Lỗi: ' + label);
+    }
+  };
+  const flush = () => {
+    clearTimeout(saveId);
+    try { localStorage.setItem(KEY, JSON.stringify({...state, useGems:false})); }
+    catch { message('Không thể lưu tùy chọn'); }
+  };
+  const save = () => { clearTimeout(saveId); saveId = setTimeout(flush, 180); };
+  const toggle = ([key,label]) => `<label class="switch"><span>${label}</span><input id="${key}" type="checkbox" role="switch"></label>`;
+  const row = (key, label, options) => `<label class="row">${label}<select id="${key}">${options.map(([v,l])=>`<option value="${v}">${l}</option>`).join('')}</select></label>`;
+  const tabs = [['auto','Tự động'],['buff','Giữ buff'],['fate','Võ Hồn'],['code','Mã quà'],['video','Đồ họa']];
+  const icon = d => `<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="${d}"/></svg>`;
+  shadow.innerHTML = `<style>:host{all:initial;--surface:#192321;--deep:#121b19;--rule:#35443f;--ink:#f2f4ec;--quiet:#b3c4bc;--accent:#a5e3bb;--warm:#ffbd90;font:14px/1.42 "Segoe UI",system-ui,sans-serif;color:var(--ink);color-scheme:dark}
+*,*::before,*::after{box-sizing:border-box}
+[hidden]{display:none!important}
+aside{position:fixed;right:8px;top:8px;width:min(462px,calc(100vw - 16px));z-index:2147483647;overflow:hidden;background:var(--surface);border:1px solid #50615b;border-radius:15px;box-shadow:0 6px 22px #0004;user-select:none}
+.mini{width:min(250px,calc(100vw - 16px))}
+header,footer,nav,.row,.switch,.actions,#points,#profiles,h2{display:flex;align-items:center}
+header{padding:5px 8px 5px 16px;gap:9px;cursor:move;touch-action:none;background:var(--deep)}
+strong{font-size:17px;letter-spacing:-.35px;white-space:nowrap}
+#connection{font-size:12px;color:var(--quiet);flex:1}
+#connection.online{color:var(--accent)}
+.mini #connection{font-size:0}
+.mini #connection::before{display:block;content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+button,input,textarea,select{font:inherit;color:inherit;margin:0}
+button,select,textarea,input:not([type=checkbox]){border-radius:7px;background:var(--deep);border:1px solid #50615b;padding:7px 10px;min-width:0}
+textarea,input:not([type=checkbox]){width:100%;user-select:text}
+textarea{resize:vertical;min-height:82px;font:13px/1.6 Consolas,monospace}
+button,select,.switch,input[type=checkbox]{cursor:pointer}
+button{min-height:36px;font-weight:600}
+button:hover{background:#30433b}
+:focus-visible{outline:2px solid var(--warm);outline-offset:1px}
+:disabled{cursor:default;opacity:.55}
+header button{display:grid;place-items:center;padding:0;border:0;width:36px}
+nav{background:var(--deep);padding:0 10px;gap:2px;border-bottom:1px solid var(--rule)}
+nav button{flex:1;background:none;border:none;border-radius:0;border-bottom:2px solid transparent;color:var(--quiet);font-size:13px;padding:8px 0 10px;white-space:nowrap}
+nav [aria-pressed=true]{color:var(--warm);border-color:currentColor}
+main{max-height:calc(100vh - 176px);max-height:calc(100dvh - 176px);padding:0 17px 14px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#60756b transparent}
+h2{font-size:12px;letter-spacing:.55px;text-transform:uppercase;font-weight:650;color:var(--warm);margin:16px 0 5px;gap:10px}
+h2::after{content:"";flex:1;height:1px;background:var(--rule)}
+h2 span{font-weight:400;color:var(--quiet);letter-spacing:0;text-transform:none}
+.grid,.times,.buffs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 22px}
+.row,.switch{gap:8px;justify-content:space-between;min-height:39px;padding:3px 0}
+.row{margin-top:6px}
+select{max-width:63%}
+.switch:hover{color:var(--accent)}
+.switch input{appearance:none;width:32px;height:18px;border-radius:12px;background:#455650;border:1px solid #80918a;flex:none;display:grid;align-items:center;padding:0 2px}
+.switch input::after{content:"";background:#e9efeb;width:12px;height:12px;border-radius:50%}
+.switch input:checked{background:var(--accent);border-color:var(--accent)}
+.switch input:checked::after{background:#143729;justify-self:end}
+footer{justify-content:space-between;gap:10px;font-size:13px;background:var(--deep);border-top:1px solid var(--rule);padding:8px 14px;color:var(--quiet)}
+footer button{flex:none;color:var(--accent);font-size:13px}
+.buffs{min-height:40px;max-height:152px;overflow:auto;gap:0 10px;display:flex;flex-wrap:wrap;align-items:center;font-size:13px;color:var(--quiet)}
+.buffs label{display:flex;align-items:center;gap:6px;width:calc(50% - 6px);min-height:34px;cursor:pointer;overflow-wrap:anywhere}
+.buffs input{accent-color:var(--accent);width:16px;height:16px;flex:none}
+.times{grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;font-size:12px;color:var(--quiet);margin-top:8px}
+.times input{margin-top:4px;padding:7px;color:var(--ink);font-size:14px}
+.actions,#points,#profiles{gap:7px;margin:9px 0}
+.actions button:first-child,#profiles button,#points button{flex:1}
+.primary,#profiles [aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#142b21}
+.primary:hover{background:#baf2ce}
+#points [aria-pressed=true]{border-color:var(--warm);color:var(--warm)}
+#points .set::before{content:"✓ "}
+small{display:block;font-size:12px;font-weight:400;margin-top:3px}
+p{color:var(--quiet);font-size:13px;line-height:1.5;overflow-wrap:anywhere;margin:8px 0}
+#stage{position:fixed;inset:0;display:grid;place-items:center;pointer-events:none;z-index:2147483645;font-size:28px;font-variant-numeric:tabular-nums;color:white;text-shadow:0 1px 4px #000}
+@media(max-width:430px){:host{font-size:13px}main{padding:0 12px 10px}.grid{column-gap:14px}nav{padding:0 5px}nav button{font-size:12px}header{gap:5px;padding-left:11px}button{padding:7px}#connection{font-size:11px}.times{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:355px){.grid{grid-template-columns:1fr}.buffs label{width:100%}header svg:first-child{display:none}#profiles small{font-size:10px}.actions{flex-wrap:wrap}}
+@media(pointer:coarse){.switch,.buffs label,button{min-height:44px}header button{width:44px}main{max-height:calc(100dvh - 190px)}}
+.bundle{border-bottom:1px solid var(--rule);padding:7px 0 10px}
+.bundle .switch{font-weight:650;color:var(--accent);font-size:15px}
+.bundle p,.feedback p{margin:0;font-size:12px}
+.feedback:not(:has(p:not([hidden]))){display:none}
+.feedback{padding-top:10px}
+.feedback p{padding:3px 0}
+main{touch-action:pan-y}
+.battleRow,.battleChoices{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:10px}
+.battleRow{font-variant-numeric:tabular-nums;color:var(--quiet);font-size:12px;justify-content:space-between}
+.battleRow span{display:grid;gap:1px;min-width:46px}
+.battleRow b{font-weight:600;font-size:14px;color:var(--ink)}
+#battleSpeed{font-size:13px;color:var(--accent);padding:6px 9px}
+#battleSpeed b{color:inherit;margin-left:3px}
+.battleChoices button{flex:1;font-size:13px;padding:7px 4px}
+#speedNote,#keepNote{font-size:12px;margin:6px 0}
+@media(max-width:355px){.battleRow{column-gap:8px}.battleRow b{font-size:12px}.battleRow span:last-child{flex:1;overflow-wrap:anywhere}.battleChoices button{font-size:12px}}
+</style>
+    <div id="stage" hidden></div>
+    <aside aria-label="Nấm Lùn Lite">
+      <header>
+        <svg aria-hidden="true" viewBox="0 0 20 18" width="30" height="27" shape-rendering="crispEdges">
+          <path fill="#f29a66" d="M6 1h8v2h3v3h2v6H1V6h2V3h3z"/>
+          <path fill="#bd5c42" d="M1 10h18v2H1z"/>
+          <path fill="#ffe8c5" d="M4 5h3v3H4zM11 2h3v3h-3zM14 7h3v2h-3zM5 11h10v5h-2v1H7v-1H5z"/>
+          <path fill="#312b28" d="M7 12h1v2H7zm5 0h1v2h-1z"/>
+        </svg>
+        <strong>Nấm Lùn</strong><span id="connection"></span>
+        <button id="min" aria-controls="body" aria-label="Thu gọn"></button>
+        <button id="close" aria-label="Đóng và dừng mọi tác vụ" title="Đóng và dừng mọi tác vụ">${icon('m6 6 12 12M6 18 18 6')}</button>
+      </header>
+      <div id="body">
+        <nav aria-label="Công cụ">${tabs.map(([id,l])=>`<button data-page="${id}" aria-controls="${id}">${l}</button>`).join('')}</nav>
+        <main>
+          <section id="auto">
+            <div class="battleRow">
+              <button id="battleSpeed" title="Mở chức năng tăng tốc của game">Tăng tốc <b id="speedValue">—</b></button>
+              <span>Công <b id="attackValue">—</b></span>
+              <span>HP <b id="hpValue">—</b></span>
+            </div>
+            <p id="speedNote" role="status" hidden></p>
+            <div class="bundle">
+              ${toggle(['upgradeAll','Nâng cấp tất cả & tăng chỉ số'])}
+              <p id="upgradeHint"></p>
+            </div>
+            ${groups.map(([name,items])=>`<h2>${name}</h2><div class="grid">${items.map(toggle).join('')}</div>`).join('')}
+            <div class="feedback" role="status">
+              <p id="claimInfo" hidden></p><p id="equipInfo" hidden></p><p id="upgradeInfo" hidden></p>
+            </div>
+            <div id="farmOptions">${row('farmSeed','Hạt giống',[[0,'Tự chọn'],...[101,102,103,105,106,107].map(id=>[id,'Hạt '+id])])}</div>
+            <div id="gems">${toggle(['useGems','Dùng kim cương khi hết vật phẩm (phiên này)'])}</div>
+          </section>
+          <section id="buff" hidden>
+            <h2>Thêm vào danh sách giữ</h2>
+            <div class="battleChoices">
+              <button data-keep="1001">Tấn công</button>
+              <button data-keep="1002">Máu (HP)</button>
+              <button data-keep="1024">Phòng thủ</button>
+            </div>
+            <p id="keepNote" role="status">Chỉ thêm thuộc tính có trong dữ liệu game. Các lựa chọn cũ vẫn được giữ.</p>
+            <p>Chọn thuộc tính muốn giữ, rồi bật Con đường hoặc Cầu nguyện ở mục Tự động. Quay lại sẽ tốn nguyên liệu và có thể đổi các dòng chưa khóa.</p>
+            ${[['pathKeep','Con đường sinh mệnh'],['prayKeep','Cầu nguyện']].map(([id,l])=>`
+              <h2>${l} <span id="${id}Count"></span></h2>
+              <input type="search" id="${id}Query" aria-label="Tìm buff ${l}" placeholder="Tìm thuộc tính…">
+              <div class="buffs" id="${id}">Đang chờ dữ liệu game…</div>`).join('')}
+          </section>
+          <section id="fate" hidden>
+            <h2>Võ Hồn</h2>${fateGroup.map(toggle).join('')}
+            ${row('fateMode','Lượt triệu hồi',[['auto','Tự chọn ×1 / ×10'],['1','Mỗi lần ×1'],['10','Mỗi lần ×10']])}
+            <h2>Phân tách</h2>${toggle(['fateDismantle','Tự động phân tách'])}
+            ${row('fateDType','Phẩm chất tối đa',[[1,'Sử thi'],[2,'Hiếm'],[3,'Tinh xảo']])}
+            <p>Khi bật triệu hồi, game dùng vé và đồng bộ tùy chọn phân tách. Tách vật phẩm không thể hoàn tác.</p>
+          </section>
+          <section id="code" hidden>
+            <h2>Danh sách mã <span id="codeCount"></span></h2>
+            <textarea id="codesText" rows="5" aria-label="Danh sách mã" spellcheck="false" placeholder="Mỗi dòng một mã"></textarea>
+            ${toggle(['apiMode','Gửi qua API game'])}
+            <div id="points">${[['input','Ô nhập'],['submit','Nút đổi'],['close','Đóng quà']].map(([k,l])=>`<button data-pick="${k}">${l}</button>`).join('')}</div>
+            <div class="times">${[['delayStep','Bước (ms)',20],['delayClose','Quà (ms)',50],['delayCycle','Nghỉ (ms)',20],['maxCycles','Số vòng',1]].map(([id,l,m])=>`<label>${l}<input type="number" id="${id}" min="${m}" max="${m===1?100:60000}"></label>`).join('')}</div>
+            <p id="codeHint"></p>
+            <div class="actions"><button class="primary" id="start">Gửi mã · F8</button><button id="copy">Sao chép</button><button id="clear">Xóa</button></div>
+            <p id="progress" role="status"></p>
+          </section>
+          <section id="video" hidden>
+            <h2>Chất lượng hiển thị</h2>
+            <div id="profiles">${[['minimum','Tối thiểu','15 FPS · 50%'],['lite','Nhẹ','30 FPS · 75%'],['original','Gốc','Theo game']].map(([id,l,n])=>`<button data-profile="${id}">${l}<small>${n}</small></button>`).join('')}</div>
+            <p id="actual"></p>
+            <h2>Trong trận</h2>
+            ${toggle(['dimBattle','Ẩn cảnh chiến đấu, hiện số ải'])}
+            ${toggle(['lessFx','Đơn giản hóa mô hình và ẩn số sát thương'])}
+            <p>Chọn Gốc để trả lại cài đặt hiển thị của game. Giới hạn FPS thấp có thể làm thao tác kém mượt.</p>
+            <button id="dump">Xuất cấu hình game (.json)</button>
+          </section>
+        </main>
+        <footer><span id="message" role="status">Sẵn sàng</span><button id="pause"></button></footer>
+      </div>
+    </aside>`;
+  document.body.append(root);
+  const panel = shadow.querySelector('aside');
+  const main = shadow.querySelector('main');
+  const setMini = mini => {
+    state.minimized = mini;
+    $('body').hidden = mini;
+    panel.classList.toggle('mini', mini);
+    $('min').innerHTML = icon(mini ? 'M5 12h14M12 5v14' : 'M5 12h14');
+    $('min').title = mini ? 'Mở bảng' : 'Thu gọn';
+    $('min').setAttribute('aria-label', $('min').title);
+    $('min').setAttribute('aria-expanded', String(!mini));
+  };
+  const select = id => {
+    for (const b of all('[data-page]')) {
+      const active = b.dataset.page === id;
+      b.setAttribute('aria-pressed', String(active));
+      $(b.dataset.page).hidden = !active;
+    }
+    main.scrollTop = 0;
+  };
+  for (const b of all('[data-page]')) on(b,'click',()=>{ cancelPick(); select(b.dataset.page); refreshLists(); battleStatus(); });
+  select('auto');
+  setMini(state.minimized);
+  const header = shadow.querySelector('header');
+  let drag;
+  function place(x,y) {
+    const r = panel.getBoundingClientRect();
+    panel.style.left = Math.min(Math.max(6,x), Math.max(6,innerWidth-r.width-6))+'px';
+    panel.style.top = Math.min(Math.max(6,y), Math.max(6,innerHeight-r.height-6))+'px';
+  }
+  function fit() {
+    if (!panel.style.left) return;
+    const r = panel.getBoundingClientRect();
+    place(r.left,r.top);
+  }
+  on(header,'pointerdown', e=>{
+    if (e.button || e.target.closest('button')) return;
+    const r = panel.getBoundingClientRect();
+    drag = [e.clientX-r.left,e.clientY-r.top];
+    header.setPointerCapture(e.pointerId);
+  });
+  on(header,'pointermove',e=>{ if (drag) place(e.clientX-drag[0],e.clientY-drag[1]); });
+  on(header,'lostpointercapture',()=>{ drag = null; });
+  on(window,'resize',fit);
+  const observer = new ResizeObserver(fit);
+  observer.observe(panel);
+  on($('min'),'click',()=>{ cancelPick(); setMini(!state.minimized); save(); });
+  on(window,'pagehide',flush);
+  for (const type of ['keydown','keyup','keypress','pointerdown','mousedown','wheel']) {
+    on(root,type,e=>{ if (e.key !== 'F8' && e.key !== 'Escape') e.stopPropagation(); });
+  }
+
+  const canSend = () => {
+    try {
+      const nm = window.netManager;
+      return !!(nm && typeof nm.send === 'function' && nm._cnet && nm._cnet.state === 2);
+    } catch { return false; }
+  };
+  const bag = { byId: {}, counts: {}, lastReq: 0 };
+  let netBound = null;
+  let onGoodsInfo = null;
+  let onGoodsChange = null;
+  let onDrawInfoS2C = null;
+  let onDrawCardS2C = null;
+  let onRoleInfoS2C = null;
+  let onRoleResS2C = null;
+  let onCollInfoS2C = null;
+  let onCollEnhanceS2C = null;
+  const subscriptions = [];
+  const unbindNet = () => {
+    for (const [nm, name, fn] of subscriptions.splice(0)) {
+      try { nm.removeEventListener(name, fn); } catch {}
+    }
+    netBound = null;
+  };
+  const listen = (name, fn) => {
+    const nm = netBound;
+    const handler = msg => { if (!disposed && nm === netBound && nm === window.netManager) {
+        try { fn(msg); } catch (e) { report(name,e); }
+      } };
+    nm.addEventListener(name, handler);
+    subscriptions.push([nm, name, handler]);
+  };
+  let onHeartBeatS2C = null;
+  let onMineInfoS2C = null;
+  let onMineUseS2C = null;
+  let onMineRewardS2C = null;
+  let onMineAutoS2C = null;
+  let onSciInfoS2C = null;
+  let onSciUpdateS2C = null;
+  let onSciFinishS2C = null;
+  let onFarmInfoS2C = null;
+  let onFarmPlantS2C = null;
+  let onFarmHarvestS2C = null;
+  let onFarmPickS2C = null;
+  let onFarmFertilizeS2C = null;
+  let onDungListS2C = null;
+  let onDungUpdateS2C = null;
+  let onDungSweepS2C = null;
+  let onDungBattleStartS2C = null;
+  let onDungBattleResultS2C = null;
+  let onDungResultS2C = null;
+  let onRelicInfoS2C = null;
+  let onRelicLevelS2C = null;
+  let onRelicEquipS2C = null;
+  let onRelicFindS2C = null;
+  let onRefineInfoS2C = null;
+  let onRefineS2C = null;
+  let onRefineStageS2C = null;
+  let onRefineResonateS2C = null;
+  let onPathInfoS2C = null;
+  let onPathEnlightenS2C = null;
+  let onPathReplaceS2C = null;
+  let onPathLockS2C = null;
+  let onPathUsePlanS2C = null;
+  let onPathAutoS2C = null;
+  let onStatueInfoS2C = null;
+  let onStatueLockS2C = null;
+  let onFatePrayInfoS2C = null;
+  let onFatePrayS2C = null;
+  let onFateAutoS2C = null;
+  let onEquipInfoS2C = null;
+  let onEquipChangeS2C = null;
+  let onEquipTabInfoS2C = null;
+  // resources from role messages (gtid 1 = vàng, 2 = kim cương, 101.. = hạt giống...) + draw pool state
+  const resCounts = {};
+  let ownRoleId = 0;
+  const drawPools = [];
+  
+  let drawPending = null;
+  const drawBlocked = {};
+  let drawCooldownUntil = 0;
+  let drawLastInfoReq = 0;
+  const player = {job:0, drawCursor:0};
+  // Thư viện (collection): cfg_id -> { cfg_id, lv, state }
+  const coll = { items: {}, pending: null, blocked: {}, lastReq: 0, lastEnhanceAt: 0, cursor: 0, ok: 0 };
+  // Mỏ (home.home_mine_*)
+  const mine = { blocks: {}, actives: {}, areaCfg: {}, hasActives: false, pending: null, blocked: {}, lastReq: 0, cooldownUntil: 0, baseline: 0, autoPending: null, autoBlockedUntil: 0, autoCooldownUntil: 0, infoAfterAuto: 0 };
+  // Nghiên cứu (science.*)
+  const sci = { trees: {}, blocked: {}, lastReq: 0, cooldownUntil: 0, serverTime: 0, serverAt: 0, speedSentKey: '', speedSentAt: 0, pending: null };
+  // Trồng trọt (home.home_farm_*)
+  const farm = { lands: {}, lastReq: 0, cooldownUntil: 0, pending: null, blocked: {} };
+  const FARM_SEEDS = [101, 102, 103, 105, 106, 107];
+  const MINE_AXE = 4001;
+  const SPEED_GOODS = 1002;
+  // Phó bản quét nhanh: type -> goods vé vào (ConfigGlobal.res_chapter)
+  const DUNG_TICKET = { 2: 1003, 3: 1004, 9: 1011, 22: 1075, 57: 7004, 38: 1326 };
+  const DUNG_TYPES = [2, 3, 9, 22, 57, 38];
+  const dung = { list: {}, pending: null, blocked: {}, lastReq: 0, cooldownUntil: 0, lastEnterAt: 0, enterBlocked: {} };
+  const FATE_TOWER_TYPE = 11;
+  const tower = { pending: null, blockedUntil: 0, cooldownUntil: 0, lastReq: 0, lastEnterAt: 0 };
+  const MINE_TOOLS = [
+    { gtid: 4003, min: 10 },
+    { gtid: 4002, min: 15 },
+    { gtid: 4001, min: 15 }
+  ];
+  // Di vật (relic.*)
+  const relic = { items: {}, pending: null, blocked: {}, lastReq: 0, cooldownUntil: 0, cursor: 0 };
+  // Lò Ma Pháp (equip.equip_refine_*)
+  const furn = { info: null, pending: null, blockUntil: 0, lastReq: 0, cooldownUntil: 0 };
+  // Con đường sinh mệnh (act2.act_path_*)
+  const path = { usePlan: 1, plans: {}, unlock: {}, pending: null, cooldownUntil: 0, lastReq: 0 };
+  // Cầu nguyện / Tượng (home.home_farm_statue_*)
+  const pray = { info: null, pending: null, lastReq: 0, cooldownUntil: 0 };
+  // Võ Hồn (fate.*): cầu nguyện + phân tách
+  const fate = { prayPoint: 0, isAuto: 0, dimType: 1, known: false, pending: null, lastReq: 0, cooldownUntil: 0, autoSig: '' };
+  // Tự mặc đồ (equip.*)
+  const equip = { items: {}, tab: 1, pending: null, lastReq: 0, cooldownUntil: 0, blk: {}, cond: null, condAt: 0 };
+  const PATH_REFRESH_GOODS = 1324, PATH_REFRESH_COST = 10, PATH_LOCK_GOODS = 1325, PATH_LOCK_COST = 20;
+
+  const serverNow = () => {
+    if (!sci.serverTime) return Math.floor(Date.now() / 1000);
+    return sci.serverTime + (Date.now() - sci.serverAt) / 1000;
+  };
+
+  // Túi đồ: cập nhật tổng theo gtid tăng dần (O(1) mỗi lần đổi, getCount O(1))
+  const updateBag = (list) => {
+    if (!Array.isArray(list)) return;
+    for (let i = 0; i < list.length; i++) {
+      const g = list[i];
+      if (!g || g.goods_id == null || !Number.isFinite(Number(g.num))) continue;
+      const id = g.goods_id;
+      const prev = bag.byId[id];
+      if (prev) {
+        const c = bag.counts[prev.gtid] || 0;
+        bag.counts[prev.gtid] = Math.max(0, c - prev.num);
+      }
+      if (g.num <= 0) {
+        delete bag.byId[id];
+      } else {
+        bag.byId[id] = { gtid: g.goods_gtid, num: Number(g.num) };
+        bag.counts[g.goods_gtid] = (bag.counts[g.goods_gtid] || 0) + Number(g.num);
+      }
+    }
+  };
+
+  const upsertPool = (pool) => {
+    if (Array.isArray(pool)) { for (const row of pool) upsertPool(row); return; }
+    if (!pool || pool.pool_id == null) return;
+    const i = drawPools.findIndex((p) => p && p.pool_id === pool.pool_id);
+    if (i === -1) drawPools.push(pool);
+    else drawPools[i] = pool;
+  };
+
+  const getCount = (gtid) => {
+    if (gtid < 1000) return resCounts[gtid] || 0;
+    const n = bag.counts[gtid];
+    if (n != null) return n;
+    return resCounts[gtid] || 0;
+  };
+
+  const bindNet = () => {
+    const nm = window.netManager;
+    if (!nm || typeof nm.addEventListener !== 'function') return false;
+    if (netBound === nm) return true;
+    unbindNet();
+    netBound = nm;
+    onGoodsInfo = msg => {
+      if (!Array.isArray(msg?.goods_list)) return;
+      bag.byId = {}; bag.counts = {};
+      updateBag(msg.goods_list);
+    };
+    onGoodsChange = (msg) => { try { updateBag(msg && msg.goods_list); } catch {} };
+    onDrawInfoS2C = (msg) => {
+      try {
+        if (msg && Array.isArray(msg.pool_list)) {
+          drawPools.length = 0;
+          for (const p of msg.pool_list) upsertPool(p);
+        }
+      } catch {}
+    };
+    onDrawCardS2C = (msg) => {
+      try {
+        if (msg && msg.pool_list) upsertPool(msg.pool_list);
+        if (drawPending) {
+          closeResult('DrawResultView','autoDraw');
+          const rewards = msg && msg.reward_list;
+          if (!Array.isArray(rewards) || !rewards.length) drawBlocked[drawPending.key] = Date.now() + 60000;
+          else delete drawBlocked[drawPending.key];
+          drawPending = null;
+        }
+      } catch {}
+    };
+    onRoleInfoS2C = msg => roleInfo(msg?.role_info?.info_list?.kv);
+    onRoleResS2C = (msg) => {
+      try {
+        const list = (msg && msg.change_info) || [];
+        for (const it of list) {
+          if (!it) continue;
+          resCounts[it.gtid] = Number(it.num) || 0;
+        }
+      } catch {}
+    };
+    onCollInfoS2C = (msg) => {
+      try {
+        const types = msg && msg.type_list;
+        if (!Array.isArray(types)) return;
+        coll.items = {};
+        for (const t of types) {
+          if (!t || !Array.isArray(t.collection_list)) continue;
+          for (const c of t.collection_list) {
+            if (!c || c.cfg_id == null) continue;
+            coll.items[c.cfg_id] = { cfg_id: c.cfg_id, lv: Number(c.lv) || 0, state: Number(c.state) || 0 };
+          }
+        }
+      } catch {}
+    };
+    onCollEnhanceS2C = (msg) => {
+      try {
+        const c = msg && msg.collection;
+        if (!c || c.cfg_id == null) return;
+        const next = { cfg_id: c.cfg_id, lv: Number(c.lv) || 0, state: Number(c.state) || 0 };
+        coll.items[c.cfg_id] = next;
+        if (coll.pending && coll.pending.cfg_id === c.cfg_id) {
+          if (next.lv > coll.pending.lv) {
+            coll.ok++;
+            delete coll.blocked[c.cfg_id];
+          } else {
+            coll.blocked[c.cfg_id] = Date.now() + 45000;
+          }
+          coll.pending = null;
+        }
+      } catch {}
+    };
+    onHeartBeatS2C = (msg) => {
+      try {
+        const t = Number(msg && msg.svr_time);
+        if (t > 0) { sci.serverTime = t; sci.serverAt = Date.now(); }
+      } catch {}
+    };
+    // ----- Mỏ -----
+    const setBlock = (b) => {
+      if (!b || b.id == null) return;
+      const prev = mine.blocks[b.id] || {};
+      mine.blocks[b.id] = {
+        id: b.id,
+        count: b.count != null ? Number(b.count) || 0 : prev.count,
+        is_reward: b.is_reward != null ? Number(b.is_reward) || 0 : prev.is_reward
+      };
+    };
+    const setActives = (list) => {
+      if (!Array.isArray(list)) return;
+      mine.actives = {};
+      for (const id of list) mine.actives[id] = true;
+      mine.hasActives = list.length > 0;
+    };
+    const setAreaCfg = (list) => {
+      if (!Array.isArray(list)) return;
+      if (!mine.areaCfg) mine.areaCfg = {};
+      for (const it of list) if (it && it.k != null) mine.areaCfg[it.k] = it.v;
+    };
+    onMineInfoS2C = (msg) => {
+      try {
+        if (!msg) return;
+        if (msg.baseline != null) mine.baseline = Number(msg.baseline) || 0;
+        setActives(msg.actives);
+        setAreaCfg(msg.area_info);
+        if (Array.isArray(msg.blocks)) {
+          mine.blocks = {};
+          for (const b of msg.blocks) setBlock(b);
+        }
+      } catch {}
+    };
+    onMineUseS2C = (msg) => {
+      try {
+        if (!msg) return;
+        if (msg.baseline != null) mine.baseline = Number(msg.baseline) || 0;
+        if (Array.isArray(msg.actives)) {
+          for (const id of msg.actives) mine.actives[id] = true;
+          if (Object.keys(mine.actives).length) mine.hasActives = true;
+        }
+        setAreaCfg(msg.area_info);
+        if (Array.isArray(msg.blocks)) for (const b of msg.blocks) setBlock(b);
+        if (mine.pending) mine.pending = null;
+      } catch {}
+    };
+    onMineRewardS2C = (msg) => {
+      try {
+        if (msg && msg.blocks) setBlock(msg.blocks);
+        if (mine.pending && mine.pending.type === 'reward') mine.pending = null;
+      } catch {}
+    };
+    onMineAutoS2C = (msg) => {
+      try {
+        if (msg && msg.add_baseline != null) mine.baseline = (Number(mine.baseline) || 0) + (Number(msg.add_baseline) || 0);
+        if (mine.autoPending) mine.autoPending = null;
+        mine.autoCooldownUntil = Date.now() + 1400;
+        mine.infoAfterAuto = Date.now() + 900;
+      } catch {}
+    };
+    // ----- Nghiên cứu -----
+    const applySciTree = (t) => {
+      if (!t || t.type == null) return;
+      const cur = sci.trees[t.type] || { doing: 0, etime: 0, items: {} };
+      if (t.doing != null) cur.doing = Number(t.doing) || 0;
+      if (t.etime != null) cur.etime = Number(t.etime) || 0;
+      if (!cur.items) cur.items = {};
+      if (Array.isArray(t.science_list)) {
+        for (const s of t.science_list) {
+          if (s && s.science_id != null) cur.items[s.science_id] = { science_lv: Number(s.science_lv) || 0 };
+        }
+      }
+      sci.trees[t.type] = cur;
+    };
+    onSciInfoS2C = (msg) => {
+      try {
+        const arr = msg && msg.science_info;
+        if (Array.isArray(arr)) {
+          sci.trees = {};
+          for (const t of arr) applySciTree(t);
+        }
+      } catch {}
+    };
+    onSciUpdateS2C = (msg) => {
+      try {
+        const arr = msg && msg.update_list;
+        if (Array.isArray(arr)) for (const t of arr) applySciTree(t);
+      } catch {}
+    };
+    onSciFinishS2C = (msg) => {
+      try {
+        const id = Number(msg && msg.science_id) || 0;
+        if (!id) return;
+        for (const k in sci.trees) {
+          const tr = sci.trees[k];
+          if (tr && tr.doing === id) {
+            tr.doing = 0; tr.etime = 0;
+            if (tr.requested?.id === id) {
+              tr.items[id] = {science_lv:Math.max(tr.items[id]?.science_lv || 0, tr.requested.lv)};
+              tr.requested = null;
+              levels.ok++;
+            }
+          }
+        }
+        if (sci.pending?.sid === id) sci.pending = null;
+        delete sci.blocked[id];
+      } catch {}
+    };
+    // ----- Trồng trọt -----
+    const setLand = (l) => {
+      if (l && l.id != null) {
+        farm.lands[l.id] = l;
+        if (farm.pending?.land_id === l.id) farm.pending = null;
+      }
+    };
+    onFarmInfoS2C = (msg) => {
+      try {
+        if (!msg) return;
+        if (msg.role_id && (!ownRoleId || Number(msg.role_id) !== ownRoleId)) return; // vườn người khác
+        if (Array.isArray(msg.land_list)) {
+          farm.lands = {};
+          for (const l of msg.land_list) setLand(l);
+        }
+      } catch {}
+    };
+    onFarmPlantS2C = (msg) => { try { if (!msg) return; if (msg.code) { farm.pending = null; farm.cooldownUntil = Date.now() + 2500; return; } if (msg.new_land) setLand(msg.new_land); } catch {} };
+    onFarmHarvestS2C = (msg) => { try { if (!msg) return; if (msg.code) { farm.pending = null; farm.cooldownUntil = Date.now() + 2500; return; } if (msg.new_land) setLand(msg.new_land); } catch {} };
+    onFarmPickS2C = (msg) => { try { if (!msg) return; if (msg.code) { farm.pending = null; farm.cooldownUntil = Date.now() + 2500; return; } if (msg.new_land) setLand(msg.new_land); } catch {} };
+    onFarmFertilizeS2C = (msg) => {
+      try {
+        if (!msg) return;
+        if (farm.pending) { if (msg.code) farm.blocked[farm.pending.land_id] = Date.now() + 4000; farm.pending = null; }
+        if (msg.code) { farm.cooldownUntil = Date.now() + 1500; return; }
+        if (msg.new_land) setLand(msg.new_land);
+      } catch {}
+    };
+    // ----- Phó bản (quét) -----
+    const setDungeon = (d) => {
+      if (!d || d.type == null) return;
+      const prev = dung.list[d.type] || {};
+      dung.list[d.type] = {
+        type: d.type,
+        max_level: d.max_level != null ? Number(d.max_level) || 0 : prev.max_level,
+        cur_level: d.cur_level != null ? Number(d.cur_level) || 0 : prev.cur_level,
+        ext: d.ext || prev.ext || []
+      };
+    };
+    onDungListS2C = (msg) => {
+      try {
+        const arr = msg && msg.dungeon_list;
+        if (!Array.isArray(arr)) return;
+        for (const d of arr) setDungeon(d);
+      } catch {}
+    };
+    onDungUpdateS2C = (msg) => { try { if (msg && msg.dungeon) setDungeon(msg.dungeon); } catch {} };
+    onDungSweepS2C = (msg) => {
+      try {
+        if (dung.pending) {
+          if (!msg || msg.dungeon_id == null || Number(msg.dungeon_id) === dung.pending.dungeon_id) {
+            dung.pending = null;
+          }
+        }
+        dung.cooldownUntil = Date.now() + 350;
+      } catch {}
+    };
+    const handleDungBattleStartS2C = (msg) => {
+      try {
+        if (!msg || msg.type == null) return;
+        const type = Number(msg.type);
+        const now = Date.now();
+        if (type === FATE_TOWER_TYPE) {
+          tower.pending = null;
+          if (Number(msg.code) !== 0) tower.blockedUntil = now + 180000;
+          else tower.cooldownUntil = now + 1200;
+          return;
+        }
+        if (DUNG_TYPES.includes(type)) {
+          if (Number(msg.code) !== 0) {
+            dung.blocked[type] = now + 180000;
+            dung.pending = null;
+          }
+          dung.cooldownUntil = now + 1200;
+        }
+      } catch {}
+    };
+    const handleDungBattleEndedS2C = (msg) => {
+      try {
+        if (!msg || msg.type == null) return;
+        const type = Number(msg.type);
+        const now = Date.now();
+        const lose = Number(msg.result) !== 0;
+        if (type === FATE_TOWER_TYPE) {
+          tower.pending = null;
+          if (lose) tower.blockedUntil = now + 180000;
+          else { tower.cooldownUntil = now + 1500; tower.lastReq = 0; }
+          return;
+        }
+        if (DUNG_TYPES.includes(type)) {
+          dung.pending = null;
+          if (lose) dung.blocked[type] = now + 180000;
+          else dung.cooldownUntil = now + 1500;
+          dung.lastReq = 0;
+        }
+      } catch {}
+    };
+    onDungBattleStartS2C = handleDungBattleStartS2C;
+    onDungBattleResultS2C = handleDungBattleEndedS2C;
+    onDungResultS2C = handleDungBattleEndedS2C;
+
+    // ----- Di vật -----
+    const setRelic = (r) => {
+      if (!r || r.id == null) return;
+      relic.sorted = null;
+      const prev = relic.items[r.id] || {};
+      relic.items[r.id] = {
+        id: r.id,
+        cfg_id: r.cfg_id != null ? r.cfg_id : prev.cfg_id,
+        lv: r.lv != null ? Number(r.lv) || 0 : (prev.lv || 0),
+        location: r.location != null ? Number(r.location) || 0 : (prev.location || 0)
+      };
+    };
+    function confirmRelic() {
+      if (relic.pending && relic.items[relic.pending.id]?.lv > relic.pending.lv) {
+        levels.ok++;
+        relic.pending = null;
+        relic.cooldownUntil = Date.now()+250;
+      }
+    }
+    onRelicInfoS2C = (msg) => {
+      try {
+        const arr = msg && msg.relic_list;
+        if (Array.isArray(arr)) { relic.sorted = null; relic.items = {}; for (const r of arr) setRelic(r); }
+        confirmRelic();
+      } catch {}
+    };
+    onRelicLevelS2C = (msg) => {
+      try {
+        if (msg && msg.relic) setRelic(msg.relic);
+        confirmRelic();
+      } catch {}
+    };
+    onRelicEquipS2C = (msg) => { try { if (msg && Array.isArray(msg.change_list)) for (const r of msg.change_list) setRelic(r); } catch {} };
+    onRelicFindS2C = (msg) => { try { if (msg && msg.relic) setRelic(msg.relic); } catch {} };
+    // ----- Lò Ma Pháp -----
+    const updFurn = (msg) => {
+      if (!msg) return;
+      const cur = furn.info || { stage: 0, resonate: 0, levels: [] };
+      if (msg.stage != null) cur.stage = Number(msg.stage) || 0;
+      if (msg.resonate != null) cur.resonate = Number(msg.resonate) || 0;
+      if (Array.isArray(msg.levels)) cur.levels = msg.levels.map((x) => ({ k: x.k, v: Number(x.v) || 0 }));
+      furn.info = cur;
+      if (furn.pending && (cur.stage > furn.pending.stage || cur.resonate > furn.pending.resonate ||
+          cur.levels.reduce((sum,x)=>sum+x.v,0) > furn.pending.total)) {
+        levels.ok++;
+        furn.pending = null;
+      }
+    };
+    onRefineInfoS2C = (msg) => { try { updFurn(msg); furn.cooldownUntil = Date.now() + 200; } catch {} };
+    onRefineS2C = (msg) => { try { updFurn(msg); furn.cooldownUntil = Date.now() + 250; } catch {} };
+    onRefineStageS2C = (msg) => { try { updFurn(msg); furn.cooldownUntil = Date.now() + 300; } catch {} };
+    onRefineResonateS2C = (msg) => { try { updFurn(msg); furn.cooldownUntil = Date.now() + 250; } catch {} };
+    // ----- Con đường sinh mệnh -----
+    const applyPathInfo = (pi) => {
+      if (!pi || pi.tab_id == null || pi.path_id == null || pi.id == null) return;
+      const plans = path.plans;
+      const tab = plans[pi.tab_id] || (plans[pi.tab_id] = {});
+      const prev = tab[pi.path_id] || { nodes: {} };
+      const nodes = {};
+      if (Array.isArray(pi.node_list)) {
+        for (const n of pi.node_list) {
+          if (!n || n.slot_id == null) continue;
+          nodes[n.slot_id] = {
+            slot_id: n.slot_id,
+            is_lock: Number(n.is_lock) || 0,
+            entry_id: Number(n.entry_id) || 0,
+            new_entry_id: Number(n.new_entry_id) || 0
+          };
+        }
+      }
+      tab[pi.path_id] = { id: pi.id, tab_id: pi.tab_id, path_id: pi.path_id, nodes: Object.keys(nodes).length ? nodes : prev.nodes };
+    };
+    const applyPathUnlock = (list) => {
+      if (!Array.isArray(list)) return;
+      for (const tree of list) {
+        if (!tree || !Array.isArray(tree.path_unlock_list)) continue;
+        for (const pu of tree.path_unlock_list) {
+          if (!pu || pu.path_id == null) continue;
+          if (!path.unlock[pu.path_id]) path.unlock[pu.path_id] = { node_list: [], enlighten_times: 0 };
+          if (Array.isArray(pu.node_list)) path.unlock[pu.path_id].node_list = pu.node_list.map(Number);
+          if (pu.enlighten_times != null) path.unlock[pu.path_id].enlighten_times = Number(pu.enlighten_times) || 0;
+        }
+      }
+    };
+    onPathInfoS2C = (msg) => {
+      try {
+        if (!msg) return;
+        if (msg.use_plan != null) path.usePlan = Number(msg.use_plan) || 1;
+        if (Array.isArray(msg.path_list)) {
+          path.plans = {};
+          for (const pi of msg.path_list) applyPathInfo(pi);
+        }
+        applyPathUnlock(msg.unlock_path_list);
+        path.pending = null;
+      } catch {}
+    };
+    onPathEnlightenS2C = (msg) => { try { if (msg) { applyPathUnlock(msg.unlock_path_list); if (msg.path_info) applyPathInfo(msg.path_info); } path.pending = null; path.cooldownUntil = Date.now() + 250; } catch {} };
+    onPathReplaceS2C = (msg) => { try { if (msg && msg.path_info) applyPathInfo(msg.path_info); path.pending = null; path.cooldownUntil = Date.now() + 250; } catch {} };
+    onPathLockS2C = (msg) => { try { if (msg && msg.path_info) applyPathInfo(msg.path_info); path.pending = null; path.cooldownUntil = Date.now() + 180; } catch {} };
+    onPathUsePlanS2C = (msg) => { try { if (msg && msg.id != null) path.usePlan = Number(msg.id) || path.usePlan; } catch {} };
+    onPathAutoS2C = (msg) => { try { if (msg && msg.path_info) applyPathInfo(msg.path_info); } catch {} };
+    // ----- Cầu nguyện (Tượng) -----
+    onStatueInfoS2C = (msg) => {
+      try { if (msg && Array.isArray(msg.tab_list)) { pray.info = msg; pray.pending = null; pray.cooldownUntil = Date.now() + 200; } } catch {}
+    };
+    onStatueLockS2C = (msg) => {
+      try {
+        const a = msg && msg.attr;
+        const tab = Number(msg?.tab ?? pray.pending?.tab ?? pray.info?.tab ?? 1);
+        if (a && pray.info && Array.isArray(pray.info.tab_list)) {
+          for (const t of pray.info.tab_list) {
+            if (!t || Number(t.tab) !== tab || !Array.isArray(t.attr_list)) continue;
+            for (let i = 0; i < t.attr_list.length; i++) {
+              const e = t.attr_list[i];
+              if (e && e.pos === a.pos) t.attr_list[i] = a;
+            }
+          }
+        }
+        const p = pray.pending;
+        if (p?.type === 'lock' && p.tab === tab && p.pos === a?.pos && +a.is_lock === 1) {
+          pray.pending = null;
+          pray.cooldownUntil = Date.now() + 160;
+        }
+      } catch {}
+    };
+
+    // ----- Võ Hồn (fate pray) -----
+    const applyFateLottery = (msg) => {
+      if (!msg) return;
+      if (msg.pray_point != null) fate.prayPoint = Number(msg.pray_point) || 0;
+      if (msg.is_auto_dismantle != null) fate.isAuto = Number(msg.is_auto_dismantle) ? 1 : 0;
+      if (msg.dismantle_type != null) fate.dimType = Number(msg.dismantle_type) || 1;
+      fate.known = true;
+    };
+    onFatePrayInfoS2C = (msg) => { try { applyFateLottery(msg); } catch {} };
+    onFatePrayS2C = (msg) => { try { applyFateLottery(msg); if (fate.pending?.type === 'pray') { closeResult('FateWishGetView','autoFate'); fate.pending = null; fate.cooldownUntil = Date.now() + 350; } } catch {} };
+    onFateAutoS2C = (msg) => { try { applyFateLottery(msg); if (fate.pending?.type === 'auto') { fate.pending = null; fate.autoSig = ''; fate.cooldownUntil = Date.now() + 400; } } catch {} };
+    // ----- Tự mặc đồ (equip) -----
+    const setEquipItem = (e) => {
+      equip.sorted = null;
+      if (!e || e.equip_id == null || (e.config_id == null && !equip.items[e.equip_id])) return;
+      const prev = equip.items[e.equip_id] || {};
+      equip.items[e.equip_id] = {
+        equip_id: e.equip_id,
+        config_id: e.config_id ?? prev.config_id,
+        location: e.location != null ? Number(e.location) || 0 : (prev.location || 0),
+        tab: Number(e.tab ?? e.tab_id ?? (e.location > 0 && equip.pending?.id == e.equip_id ? equip.pending.tab : prev.tab) ?? 0),
+        equip_lv: e.equip_lv != null ? Number(e.equip_lv) || 0 : (prev.equip_lv || 0),
+        base: Array.isArray(e.base_attr) ? e.base_attr.map((x) => ({ k: Number(x.k), v: Number(x.v) })) : (prev.base || []),
+        rand: Array.isArray(e.rand_attr) ? e.rand_attr.map((x) => ({ k: Number(x.k), v: Number(x.v) })) : (prev.rand || [])
+      };
+    };
+    onEquipInfoS2C = msg => {
+      if (!Array.isArray(msg?.equip_list)) return;
+      equip.items = {};
+      equip.sorted = null;
+      for (const row of msg.equip_list) setEquipItem(row);
+      equip.loaded = true;
+      confirmWear();
+    };
+    onEquipChangeS2C = msg => {
+      if (!Array.isArray(msg?.change_list)) return;
+      for (const row of msg.change_list) {
+        if (row?.equip_id == null) continue;
+        if (+msg.type === 3) {
+          delete equip.items[row.equip_id];
+          delete equip.blk[row.equip_id];
+          if (equip.pending?.id == row.equip_id) equip.pending = null;
+        }
+        else setEquipItem(row);
+      }
+      equip.sorted = null;
+      confirmWear();
+    };
+    onEquipTabInfoS2C = msg => {
+      if (+msg?.tab > 0) {
+        equip.tab = +msg.tab;
+        equip.sorted = null;
+        equip.tabReady = true;
+      }
+    };
+    try {
+      bindActions();
+      listen('goods.goods_info_s2c', onGoodsInfo);
+      listen('goods.goods_change_s2c', onGoodsChange);
+      listen('draw.draw_info_s2c', onDrawInfoS2C);
+      listen('draw.draw_card_s2c', onDrawCardS2C);
+      listen('role.role_info_s2c', onRoleInfoS2C);
+      listen('role.role_resource_change_s2c', onRoleResS2C);
+      listen('collection.collection_info_s2c', onCollInfoS2C);
+      listen('collection.collection_enhance_s2c', onCollEnhanceS2C);
+      // A general error does not identify which pending action failed.
+      listen('login.heart_beat_s2c', onHeartBeatS2C);
+      listen('home.home_mine_info_s2c', onMineInfoS2C);
+      listen('home.home_mine_use_goods_s2c', onMineUseS2C);
+      listen('home.home_mine_get_reward_s2c', onMineRewardS2C);
+      listen('home.home_mine_auto_use_goods_s2c', onMineAutoS2C);
+      listen('science.science_info_s2c', onSciInfoS2C);
+      listen('science.science_update_s2c', onSciUpdateS2C);
+      listen('science.science_finish_s2c', onSciFinishS2C);
+      listen('home.home_farm_info_s2c', onFarmInfoS2C);
+      listen('home.home_farm_plant_s2c', onFarmPlantS2C);
+      listen('home.home_farm_harvest_s2c', onFarmHarvestS2C);
+      listen('home.home_farm_pick_s2c', onFarmPickS2C);
+      listen('home.home_farm_fertilize_s2c', onFarmFertilizeS2C);
+      listen('dungeon.dungeon_list_s2c', onDungListS2C);
+      listen('dungeon.dungeon_update_s2c', onDungUpdateS2C);
+      listen('dungeon.dungeon_sweep_s2c', onDungSweepS2C);
+      listen('dungeon.dungeon_battle_start_s2c', onDungBattleStartS2C);
+      listen('dungeon.dungeon_battle_result_s2c', onDungBattleResultS2C);
+      listen('dungeon.dungeon_result_s2c', onDungResultS2C);
+      listen('relic.relic_info_s2c', onRelicInfoS2C);
+      listen('relic.relic_level_up_s2c', onRelicLevelS2C);
+      listen('relic.relic_equip_s2c', onRelicEquipS2C);
+      listen('relic.relic_find_s2c', onRelicFindS2C);
+      listen('equip.equip_refine_info_s2c', onRefineInfoS2C);
+      listen('equip.equip_refine_s2c', onRefineS2C);
+      listen('equip.equip_refine_stage_s2c', onRefineStageS2C);
+      listen('equip.equip_refine_resonate_s2c', onRefineResonateS2C);
+      listen('act2.act_path_info_s2c', onPathInfoS2C);
+      listen('act2.act_path_enlighten_s2c', onPathEnlightenS2C);
+      listen('act2.act_path_replace_s2c', onPathReplaceS2C);
+      listen('act2.act_path_lock_s2c', onPathLockS2C);
+      listen('act2.act_path_use_plan_s2c', onPathUsePlanS2C);
+      listen('act2.act_path_auto_interception_s2c', onPathAutoS2C);
+      listen('home.home_farm_statue_info_s2c', onStatueInfoS2C);
+      listen('home.home_farm_statue_attr_lock_s2c', onStatueLockS2C);
+      listen('fate.fate_pray_info_s2c', onFatePrayInfoS2C);
+      listen('fate.fate_pray_s2c', onFatePrayS2C);
+      listen('fate.fate_pray_set_auto_s2c', onFateAutoS2C);
+      listen('equip.equip_info_s2c', onEquipInfoS2C);
+      listen('equip.equip_change_s2c', onEquipChangeS2C);
+      listen('equip.equip_tab_info_s2c', onEquipTabInfoS2C);
+    } catch (err) {
+      unbindNet();
+      report('Kết nối', err);
+      return false;
+    }
+    return true;
+  };
+
+  const requestBag = () => {
+    try {
+      if (!canSend() || Date.now() - bag.lastReq < 1000) return;
+      bag.lastReq = Date.now();
+      window.netManager.send('goods.goods_info_c2s', {});
+    } catch {}
+  };
+  // ============================================================
+  // AUTO SUMMON (draw.draw_card_c2s) via pool config + resources
+  // ============================================================
+  const autoDrawTick = () => {
+    if (!enabled('autoDraw') || !canSend()) return;
+    const nm = window.netManager;
+    const now = Date.now();
+    if (now < drawCooldownUntil) return;
+    if (drawPending) {
+      if (now - drawPending.at < 3000) return;
+      drawPending = null;
+      drawPools.length = 0;
+    }
+    if (!drawPools.length) {
+      if (now - drawLastInfoReq > 2000) {
+        drawLastInfoReq = now;
+        try { nm.send('draw.draw_info_c2s', {}); } catch {}
+      }
+      if (now - bag.lastReq > 4000) requestBag();
+      return;
+    }
+    if (now - bag.lastReq > 4000) requestBag();
+    const table = window.configCard_pool_type;
+    if (!table || typeof table.getDataByKey !== 'function') return;
+    for (let offset=0; offset<drawPools.length; offset++) {
+      const index = (player.drawCursor + offset) % drawPools.length;
+      const p = drawPools[index];
+      if (!p || p.pool_id == null) continue;
+      const pid = Number(p.pool_id);
+      if (!(pid === 1 && state.autoDrawSkill || pid === 2 && state.autoDrawPet)) continue;
+      let cfg = null;
+      try { cfg = table.getDataByKey(p.pool_id); } catch {}
+      const treasures = cfg && cfg.treasure;
+      if (!Array.isArray(treasures)) continue;
+      const lv = Number(p.pool_lv) || 0;
+      let best = null;
+      for (const t of treasures) {
+        if (!t) continue;
+        const num = Number(t[0]) || 0;
+        const cost = t[1];
+        const reqLv = Number(t[2]) || 0;
+        if (!(num > 0) || !Array.isArray(cost) || cost.length < 2) continue;
+        if (lv < reqLv) continue;
+        const key = p.pool_id + '_' + num;
+        if (drawBlocked[key] && drawBlocked[key] > now) continue;
+        if (!afford([cost])) continue;
+        if (!best || num > best.num) best = { num, key };
+      }
+      if (best) {
+        player.drawCursor = index+1;
+        drawPending = { key: best.key, pool_id: p.pool_id, num: best.num, at: now };
+        drawCooldownUntil = now + 450;
+        try { nm.send('draw.draw_card_c2s', { pool_id: p.pool_id, num: best.num }); }
+        catch { drawPending = null; }
+        return;
+      }
+    }
+    if (now - drawLastInfoReq > 2500) {
+      drawLastInfoReq = now;
+      try { nm.send('draw.draw_info_c2s', {}); } catch {}
+    }
+  };
+
+  // ============================================================
+  // Resources, equipment and upgrades are scoped to the current character.
+  function roleInfo(rows) {
+    if (!Array.isArray(rows)) return;
+    const id = rows.find(x=>+x.k===1003)?.v;
+    if (id && String(id) !== String(ownRoleId)) {
+      if (ownRoleId) resetData();
+      ownRoleId = String(id);
+      equip.cond = null;
+    }
+    for (const {k,v} of rows) {
+      if (+k === 1008) player.job = +v;
+      if (k < 1000 && Number.isFinite(+v)) resCounts[k] = +v;
+    }
+  }
+  function ensureRole(now) {
+    if (!ownRoleId && now - (player.lastReq || 0) > 30000) {
+      player.lastReq = now;
+      window.netManager.send('role.role_info_c2s',{});
+    }
+  }
+  function afford(cost, times=1) {
+    if (!Array.isArray(cost) || !cost.length) return false;
+    const totals = {};
+    for (const row of cost) {
+      if (!Array.isArray(row)) return false;
+      const id = +row[0], n = +row[1];
+      if (!Number.isInteger(id) || id <= 0 || id === 2 || id === 999 || !Number.isFinite(n) || n < 0) return false;
+      totals[id] = (totals[id] || 0) + n*times;
+      if (!(getCount(id) >= totals[id])) return false;
+    }
+    return true;
+  }
+  const newLevel = () => ({items:{},pending:null,lastReq:0,next:0,blocked:{}});
+  const levels = {skill:newLevel(),pet:newLevel(),lamp:newLevel(),mount:newLevel(),artifact:newLevel(),title:newLevel(),ok:0};
+  const freshRewards = () => ({tasks:{},taskReq:0,points:0,boxes:{},days:[],day:0,cards:[],achievement:null,mail:null});
+  const rewards = freshRewards();
+  const claim = {};
+  function resetClaims() {
+    Object.assign(claim,{pending:{},blocked:{},last:{},next:0,ok:0});
+  }
+  resetClaims();
+  function confirmClaim(key,ok) {
+    if (!claim.pending[key]) return;
+    delete claim.pending[key];
+    if (ok) claim.ok++;
+    else claim.blocked[key] = Date.now()+15000;
+  }
+  function updateTasks(rows,full) {
+    if (!Array.isArray(rows)) return;
+    if (full) rewards.tasks = {};
+    for (const row of rows) {
+      if (!(row?.type > 0 && row.task_id > 0)) continue;
+      const key = `${row.type}:${row.task_id}`;
+      rewards.tasks[key] = +row.state;
+      if (+row.state === 3) confirmClaim(key,true);
+    }
+  }
+  function requestTasks(now) {
+    if (now - rewards.taskReq < 30000) return;
+    rewards.taskReq = now;
+    window.netManager.send('task.task_all_c2s',{});
+  }
+  function bindActions() {
+    listen('role.role_info_change_s2c',m=>roleInfo(m.change_list?.kv));
+    listen('equip.equip_box_open_s2c',m=>openedGear([m.equip_id]));
+    listen('equip.equip_box_open_all_s2c',m=>openedGear(m.equip_ids));
+    listen('home.home_farm_statue_tab_use_s2c',m=>{ if (pray.info && +m.tab > 0) pray.info.tab = +m.tab; });
+    listen('task.task_all_s2c',m=>updateTasks(m.task_list,true));
+    listen('task.task_update_s2c',m=>updateTasks(m.task_list,false));
+    listen('task.task_commit_s2c',m=>{
+      const key = `${m.type}:${m.task_id}`;
+      rewards.tasks[key] = 3;
+      confirmClaim(key,true);
+    });
+    listen('task.task_daily_point_s2c',m=>{
+      rewards.points = +m.daily_point;
+      rewards.boxes = Object.fromEntries((m.box_list || []).map(x=>[x.k,+x.v]));
+    });
+    listen('task.task_req_daily_box_s2c',m=>{
+      for (const id of m.box_list || []) rewards.boxes[id] = 2;
+      confirmClaim('boxes',m.box_list?.length);
+    });
+    listen('mail.mail_list_s2c',m=>{rewards.mail = m.mail_list?.some(x=>+x.is_attach === 1);});
+    listen('mail.mail_new_s2c',m=>{if (+m.mail_info?.is_attach === 1) rewards.mail = true;});
+    listen('mail.mail_claim_s2c',m=>{
+      rewards.mail = false;
+      confirmClaim('mail',m.claim_list?.length || m.goods_list?.length);
+    });
+    listen('mail.mail_expired_reward_s2c',m=>confirmClaim('expired',m.reward_list?.length));
+    listen('privilege.privilege_card_info_s2c',m=>{
+      rewards.cards = (m.card_info || []).filter(c=>c.id>0 && ![5,6].includes(+c.id) && +c.status===0).map(c=>+c.id);
+    });
+    listen('privilege.privilege_card_get_all_s2c',m=>{
+      const ids = (m.id || []).map(Number);
+      rewards.cards = rewards.cards.filter(id=>!ids.includes(id));
+      confirmClaim('cards',ids.length);
+    });
+    listen('role.role_seven_login_info_s2c',m=>{rewards.day = +m.day; rewards.days = (m.get_day || []).map(Number);});
+    listen('role.role_seven_login_reward_s2c',m=>{
+      if (!Array.isArray(m.get_day)) return;
+      rewards.days = m.get_day.map(Number);
+      for (const day of rewards.days) confirmClaim('day'+day,true);
+    });
+    listen('task.task_achievement_s2c',m=>{
+      rewards.achievement = m;
+      if (m.get_id > 0) confirmClaim('achievement'+m.get_id,true);
+    });
+    listen('skill.skill_system_info_s2c',m=>cards('skill',m.skills,true));
+    listen('skill.skill_system_update_s2c',m=>cards('skill',m.skills,false));
+    listen('pet.pet_list_s2c',m=>cards('pet',m.pet_list,true));
+    listen('pet.pet_update_s2c',m=>cards('pet',m.pet_list,false));
+    listen('pet.pet_unlock_s2c',m=>cards('pet',[{pet_id:m.pet_id,level:1}],false));
+    listen('equip.equip_box_info_s2c',m=>{
+      if (!(m.lv > 0 && m.exp >= 0)) return;
+      const l = levels.lamp;
+      l.info = m;
+      if (l.pending && (+m.lv > l.pending.lv || +m.exp > l.pending.exp || +m.etime > 0)) upgraded(l);
+    });
+    for (const kind of ['mount','artifact']) {
+      listen(`${kind}.${kind}_info_s2c`,m=>{
+        const l = levels[kind];
+        l.info = m;
+        if (l.pending && +m.level > l.pending.lv) upgraded(l);
+      });
+      listen(`${kind}.${kind}_levup_s2c`,()=>{levels[kind].lastReq = 0;});
+    }
+    for (const event of ['info','level_up']) listen(`adventure_title.adventure_title_${event}_s2c`,m=>{
+      const l = levels.title;
+      l.info = m;
+      if (l.pending && +m.level > l.pending.lv) upgraded(l);
+    });
+  }
+  function autoClaimTick() {
+    const now = Date.now(), nm = window.netManager;
+    claim.next = now + 180;
+    for (const [key,at] of Object.entries(claim.pending)) if (now-at > 5000) confirmClaim(key,false);
+    function take(key,name,data={}) {
+      if (claim.pending[key] || claim.blocked[key] > now) return false;
+      claim.pending[key] = now;
+      nm.send(name,data);
+      return true;
+    }
+    if ((rewards.mail === true || rewards.mail == null && !claim.last.mail) && take('mail','mail.mail_claim_c2s',{mail_id:0,type:0})) {
+      claim.last.mail = now;
+      return;
+    }
+    for (const [key,value] of Object.entries(rewards.tasks)) {
+      if (value !== 2) continue;
+      const [type,task_id] = key.split(':').map(Number);
+      if (take(key,'task.task_commit_c2s',{type,task_id})) return;
+    }
+    const boxes = window.configDaily_task_reward?.getDatas?.();
+    if (boxes?.some(b=>rewards.points>=b.point && rewards.boxes[b.box_id]===1) && take('boxes','task.task_req_daily_box_c2s')) return;
+    if (rewards.cards.length && take('cards','privilege.privilege_card_get_all_c2s')) return;
+    const a = rewards.achievement;
+    if (a?.now_id && a.now_id != a.get_id && +a.progress >= window.configAchievement_total?.getDataByKey(a.now_id)?.number &&
+        take('achievement'+a.now_id,'task.task_achievement_reward_c2s')) return;
+    if (rewards.day > rewards.days.length) {
+      let day = 1;
+      for (const d of rewards.days.slice().sort((a,b)=>a-b)) if (d === day) day++;
+      if (day <= rewards.day && take('day'+day,'role.role_seven_login_reward_c2s',{day})) return;
+    }
+    if (now - rewards.taskReq >= 30000) return requestTasks(now);
+    for (const [name,period,data] of [
+      ['task.task_daily_point_c2s',30000], ['privilege.privilege_card_info_c2s',60000],
+      ['role.role_seven_login_info_c2s',120000], ['task.task_achievement_c2s',30000],
+      ['mail.mail_list_c2s',60000,{mail_id:0}], ['mail.mail_expired_reward_c2s',120000]
+    ]) {
+      if (now - (claim.last[name] || 0) < period) continue;
+      claim.last[name] = now;
+      if (name.includes('expired')) take('expired',name); else nm.send(name,data || {});
+      return;
+    }
+    claim.next = now + 650;
+  }
+  function upgraded(l) {
+    l.pending = null;
+    l.next = Date.now()+350;
+    levels.ok++;
+  }
+  function cards(kind,rows,full) {
+    if (!Array.isArray(rows)) return;
+    const l = levels[kind];
+    if (full) l.items = {};
+    for (const row of rows) {
+      const id = +(kind==='skill' ? row.skill_id : row.pet_id), lv = +(kind==='skill' ? row.skill_lv : row.level);
+      if (!(id>0 && Number.isInteger(lv))) continue;
+      if (lv>0) l.items[id] = lv; else delete l.items[id];
+      if (l.pending?.id === id && lv > l.pending.lv) {
+        upgraded(l);
+        if (kind==='skill') closeResult('SkillUpgradeFinishView','autoSkills');
+        else closeResult('PetUpgradeFinishView','autoPets');
+      }
+    }
+  }
+  function refresh(l,event,now) {
+    if (now - l.lastReq < 30000) return;
+    l.lastReq = now;
+    window.netManager.send(event,{});
+  }
+  const cardEvents = {skill:'skill.skill_system_info_c2s',pet:'pet.pet_list_c2s'};
+  function ready(l,event,now) {
+    l.next = now+450;
+    if (l.pending && now - l.pending.at >= 5000) {
+      l.blocked[l.pending.id] = now+30000;
+      if (l.info) l.info = null;
+      else l.items = {};
+      l.pending = null;
+      l.lastReq = 0;
+    }
+    refresh(l,event,now);
+    if (now - bag.lastReq > 5000) requestBag();
+    ensureRole(now);
+    return !l.pending && now >= (levels.spendAt || 0);
+  }
+  function spend(l,id,lv,name,data,exp=0) {
+    const at = Date.now();
+    l.pending = {id,lv,exp,at};
+    levels.spendAt = at+180;
+    window.netManager.send(name,data);
+  }
+  function cardTick(kind) {
+    const now = Date.now(), l = levels[kind], skill = kind === 'skill';
+    if (!ready(l,cardEvents[kind],now)) return;
+    const table = skill ? window.configSkill_level : window.configPetlevel;
+    if (!table?.getDataByKeys) return;
+    const ids = Object.keys(l.items).map(Number);
+    for (let n=0;n<ids.length;n++) {
+      const index = ((l.cursor || 0)+n)%ids.length, id = ids[index], lv = l.items[id];
+      if (l.blocked[id] > now) continue;
+      const cfg = table.getDataByKeys('id',id,'level',lv+1);
+      if (!afford(cfg?.expend)) continue;
+      l.cursor = index+1;
+      if (skill) spend(l,id,lv,'skill.skill_lv_c2s',{skill_ids:[id]});
+      else spend(l,id,lv,'pet.pet_levup_c2s',{pet_id:id});
+      return;
+    }
+  }
+  function lampTick() {
+    const now = Date.now(), l = levels.lamp;
+    if (!ready(l,'equip.equip_box_info_c2s',now) || !l.info || l.blocked.lamp > now) return;
+    const lv = +l.info.lv, exp = +l.info.exp, table = window.configTreasure_level;
+    if (+l.info.etime > 0) {
+      if (+l.info.etime <= serverNow() && now-l.lastReq>5000) l.lastReq = 0;
+      return;
+    }
+    if (!table?.getDataByKey(lv+1)) return;
+    const costs = table.getDataByKey(lv)?.expend;
+    if (!Array.isArray(costs) || !Number.isInteger(exp) || exp<0 || exp>costs.length) return;
+    if (exp<costs.length && !afford([costs[exp]])) return;
+    spend(l,'lamp',lv,'equip.equip_box_lv_c2s',{},exp);
+  }
+  function expTick(kind) {
+    const now = Date.now(), l = levels[kind], mount = kind==='mount';
+    if (!ready(l,`${kind}.${kind}_info_c2s`,now) || !l.info || l.blocked[kind] > now) return;
+    const table = mount ? window.configMount_level : window.configArtifact_level;
+    const lv = +l.info.level, exp = +l.info.exp;
+    if (!(lv>0 && exp>=0)) return;
+    const cost = +table?.getDataByKey(lv+1)?.expend_exp - exp;
+    if (!Number.isSafeInteger(cost) || cost<=0 || !afford([[mount?1008:1017,cost]])) return;
+    spend(l,kind,lv,`${kind}.${kind}_levup_c2s`,{type:0,cost});
+  }
+  function titleTick() {
+    const now = Date.now(), l = levels.title;
+    requestTasks(now);
+    if (!ready(l,'adventure_title.adventure_title_info_c2s',now) || !l.info || l.blocked.title>now) return;
+    const lv = +l.info.level, cfg = window.configAdventure_level?.getDataByKey(lv);
+    if (!(cfg?.next_id>0) || !Array.isArray(cfg.task_group) || !cfg.task_group.every(id=>[2,3].includes(rewards.tasks['3:'+id]))) return;
+    spend(l,'title',lv,'adventure_title.adventure_title_level_up_c2s',{});
+  }
+  function autoEnhanceTick() {
+    const now = Date.now();
+    if (coll.pending) {
+      if (now-coll.pending.at<5000) return;
+      coll.blocked[coll.pending.cfg_id] = now+30000;
+      coll.pending = null;
+    }
+    for (const kind of ['skill','pet']) refresh(levels[kind],cardEvents[kind],now);
+    refresh(coll,'collection.collection_info_c2s',now);
+    const table = window.configIllustrated;
+    if (!table?.getDataByKeys) return;
+    for (const it of Object.values(coll.items)) {
+      if (it.state || coll.blocked[it.cfg_id] > now) continue;
+      const cfg = table.getDataByKeys('id',it.cfg_id,'level',it.lv);
+      if (!cfg || !table.getDataByKeys('id',it.cfg_id,'level',it.lv+1)) continue;
+      if (!Array.isArray(cfg.condition) || !cfg.condition.every(([type,id,lv])=>
+          (type===1 ? levels.skill : type===2 ? levels.pet : null)?.items[id] >= lv)) continue;
+      if (cfg.cost?.length && !afford(cfg.cost)) continue;
+      coll.pending = {cfg_id:it.cfg_id,lv:it.lv,at:now};
+      coll.lastEnhanceAt = now;
+      window.netManager.send('collection.collection_enhance_c2s',{cfg_id:it.cfg_id});
+      return;
+    }
+    coll.lastEnhanceAt = now+200;
+  }
+  $('upgradeAll').setAttribute('aria-describedby','upgradeHint');
+  function updateMaster() {
+    const count = upgrades.filter(enabled).length;
+    $('upgradeAll').checked = count===upgrades.length;
+    text($('upgradeHint'),`${count}/${upgrades.length} mục · Dùng vàng và nguyên liệu. Không tự quay buff.`);
+  }
+  on($('upgradeAll'),'change',()=>{
+    for (const key of upgrades) {
+      state[key] = $(key).checked = $('upgradeAll').checked;
+      tasks.find(([id])=>id===key).next = 0;
+    }
+    updateMaster(); schedule(); status(); save();
+  });
+  function feedback() {
+    function line(id,show,value) {
+      const node = $(id);
+      if (node.hidden === !!show) node.hidden = !show;
+      if (show) text(node,value);
+    }
+    line('claimInfo',state.autoClaim,`Thưởng · Đã nhận ${claim.ok} lượt${Object.keys(claim.pending).length ? ' · Chờ xác nhận' : ''}`);
+    line('equipInfo',state.autoEquip,`Trang bị · Đã mặc ${equip.ok || 0} món · ${equip.pending?'Chờ xác nhận':equip.note || (!equip.tabReady || !equip.loaded || !ownRoleId?'Chờ dữ liệu':`Bộ ${equip.tab}`)}`);
+    line('upgradeInfo',upgrades.some(enabled),`Nâng cấp · Đã xác nhận ${levels.ok+coll.ok} lượt`);
+  }
+
+  // AUTO RELIC (Di vật): relic.relic_info_c2s / relic_level_up_c2s {id}
+  // ============================================================
+  const autoRelicTick = () => {
+    if (!state.autoRelic || !canSend()) return;
+    const nm = window.netManager;
+    const now = Date.now();
+    if (now < relic.cooldownUntil) return;
+    if (relic.pending) {
+      if (now - relic.pending.at > 4000) {
+        relic.blocked[relic.pending.id] = now + 30000;
+        relic.pending = null;
+      } else return;
+    }
+    if (now - relic.lastReq > 10000) {
+      relic.lastReq = now;
+      try { nm.send('relic.relic_info_c2s', {}); } catch {}
+    }
+    if (now - bag.lastReq > 4000) requestBag();
+    ensureRole(now);
+    const table = window.configRelic;
+    if (!table || typeof table.getDataByKeys !== 'function') return;
+    const arr = relic.sorted ??= Object.values(relic.items).sort((a, b) => a.id - b.id);
+    if (!arr.length) return;
+    const total = arr.length;
+    const start = (relic.cursor || 0) % total;
+    for (let k = 0; k < total; k++) {
+      const idx = (start + k) % total;
+      const it = arr[idx];
+      if (relic.blocked[it.id] && relic.blocked[it.id] > now) continue;
+      let row = null;
+      try { row = table.getDataByKeys('id', it.cfg_id, 'level', it.lv); } catch {}
+      const cost = row && row.cost;
+      if (!Array.isArray(cost) || !cost.length) continue;
+      const first = cost[0];
+      if (!Array.isArray(first) || first.length < 2) continue;
+      if (!afford(cost)) continue;
+      // còn level cao hơn mới nâng (row cost null ở max)
+      relic.pending = { id: it.id, lv: it.lv, at: now };
+      relic.cursor = (idx + 1) % total;
+      relic.cooldownUntil = now + 220;
+      try { nm.send('relic.relic_level_up_c2s', { id: it.id }); }
+      catch { relic.pending = null; }
+      return;
+    }
+  };
+
+  // ============================================================
+  // AUTO FURNACE (Lò Ma Pháp): truyền năng nhanh + đột phá + cộng hưởng
+  // ============================================================
+  const autoFurnaceTick = () => {
+    if (!state.autoFurnace || !canSend()) return;
+    const nm = window.netManager;
+    const now = Date.now();
+    if (now < furn.blockUntil || now < furn.cooldownUntil) return;
+    if (furn.pending) {
+      if (now - furn.pending.at > 5000) {
+        furn.pending = null;
+        furn.info = null;
+        furn.lastReq = 0;
+        furn.blockUntil = now + 2500;
+        return;
+      } else return;
+    }
+    if (now - furn.lastReq > 6000) {
+      furn.lastReq = now;
+      try { nm.send('equip.equip_refine_info_c2s', {}); } catch {}
+    }
+    if (now - bag.lastReq > 4000) requestBag();
+    ensureRole(now);
+    const info = furn.info;
+    if (!info || !Array.isArray(info.levels) || !info.levels.length) return;
+    const stage = Number(info.stage) || 0;
+    const resonate = Number(info.resonate) || 0;
+    const levels = info.levels.map((x) => Number(x.v) || 0);
+    // 1) kích hoạt cộng hưởng kế tiếp nếu đủ stage
+    const resTable = window.configEquipment_resonance;
+    if (resTable && typeof resTable.getDatas === 'function') {
+      let nextTier = null;
+      for (const r of resTable.getDatas()) {
+        if (!r || r.id <= resonate) continue;
+        if (!nextTier || r.id < nextTier.id) nextTier = r;
+      }
+      if (nextTier && stage >= Number(nextTier.stage) && (!nextTier.cost?.length || afford(nextTier.cost))) {
+        furn.pending = { type: 'res', at: now, stage, resonate, total:levels.reduce((a,b)=>a+b,0) };
+        furn.cooldownUntil = now + 450;
+        try { nm.send('equip.equip_refine_resonate_c2s', {}); } catch { furn.pending = null; }
+        return;
+      }
+    }
+    // 2) đột phá nếu tất cả trang bị bằng nhau & bằng limit của stage hiện tại
+    const advTable = window.configEquipment_advancement;
+    const refTable = window.configEquipment_refinement;
+    let min = Infinity, max = -Infinity, minCount = 0;
+    for (const v of levels) {
+      if (v < min) { min = v; minCount = 1; } else if (v === min) minCount++;
+      if (v > max) max = v;
+    }
+    if (!Number.isFinite(min)) return;
+    const adv = advTable && advTable.getDataByKey(stage);
+    const noAdv = advTable && !advTable.getDataByKey(stage + 1);
+    if (adv && !noAdv && min === max && min === Number(adv.limit)) {
+      const cost = adv.cost && adv.cost[0];
+      if (Array.isArray(cost) && afford(adv.cost)) {
+        furn.pending = { type: 'stage', at: now, stage, resonate, total:levels.reduce((a,b)=>a+b,0) };
+        furn.cooldownUntil = now + 500;
+        try { nm.send('equip.equip_refine_stage_c2s', {}); } catch { furn.pending = null; }
+        return;
+      }
+    }
+    if (adv && min >= Number(adv.limit)) return;
+    // 3) truyền năng nhanh (type 2) — nâng tất cả trang bị đang ở cấp thấp nhất
+    if (refTable && refTable.getDataByKey(min + 1)) {
+      const row = refTable.getDataByKey(min);
+      const cost = row && row.cost && row.cost[0];
+      if (Array.isArray(cost)) {
+        const c = (min === max ? levels.length : minCount) || 1;
+        if (afford(row.cost,c)) {
+          furn.pending = { type: 'refine', at: now, stage, resonate, total:levels.reduce((a,b)=>a+b,0) };
+          furn.cooldownUntil = now + 380;
+          try { nm.send('equip.equip_refine_c2s', { type: 2 }); } catch { furn.pending = null; }
+          return;
+        }
+      }
+    }
+  };
+
+  // ============================================================
+  // AUTO PATH (Con đường sinh mệnh): giữ dòng đã khóa và thuộc tính đã chọn
+  // ============================================================
+  const affixInfo = (id) => {
+    try {
+      if (!id) return null;
+      const a = window.configPath_affix && window.configPath_affix.getDataByKey(id);
+      if (!a) return null;
+      return { attr: Number(a.attr_id) || 0, quality: Number(a.quality) || 0, value: Number(a.value) || 0 };
+    } catch { return null; }
+  };
+
+  const autoPathTick = () => {
+    if (!state.autoPath || !canSend()) return;
+    const nm = window.netManager;
+    const now = Date.now();
+    if (now < path.cooldownUntil) return;
+    if (path.pending) {
+      if (now - path.pending.at > 4000) {
+        path.pending = null;
+        path.plans = {};
+        path.lastReq = 0;
+        path.cooldownUntil = now+800;
+      }
+      return;
+    }
+    if (!state.pathKeep.length) return;
+    if (now - path.lastReq > 20000) {
+      path.lastReq = now;
+      try { nm.send('act2.act_path_info_c2s', {}); } catch {}
+    }
+    if (now - bag.lastReq > 4000) requestBag();
+    const keep = new Set((state.pathKeep || []).map(Number));
+    const tabId = path.usePlan || 1;
+    const plan = path.plans[tabId];
+    if (!plan) return;
+    const trunkKeys = Object.keys(plan).sort((a, b) => Number(a) - Number(b));
+    for (const pk of trunkKeys) {
+      const trunk = plan[pk];
+      const un = path.unlock[trunk.path_id];
+      const openSlots = un && Array.isArray(un.node_list) ? un.node_list : [];
+      if (!openSlots.length) continue;
+      // node active
+      const nodes = [];
+      for (const sid of openSlots) {
+        const n = trunk.nodes[sid];
+        if (n) nodes.push(n);
+      }
+      if (!nodes.length) continue;
+      if (nodes.length !== openSlots.length || nodes.some(n=>n.entry_id && !affixInfo(n.entry_id))) continue;
+      const slot = nodes.find(n=>!n.is_lock && keep.has(affixInfo(n.entry_id)?.attr));
+      const lockChange = slot && {slot_id:slot.slot_id,is_lock:1};
+      if (lockChange) {
+        path.pending = { type: 'lock', at: now };
+        path.cooldownUntil = now + 180;
+        try { nm.send('act2.act_path_lock_c2s', { id: trunk.id, slot_id: lockChange.slot_id, is_lock: lockChange.is_lock }); }
+        catch { path.pending = null; }
+        return;
+      }
+      // 2) thay thế nếu có candidate tốt (thuộc danh sách giữ)
+      let goodCand = false;
+      for (const n of nodes) {
+        if (!n.new_entry_id) continue;
+        const ci = affixInfo(n.new_entry_id);
+        if (ci && keep.has(ci.attr) && !n.is_lock) { goodCand = true; break; }
+      }
+      if (goodCand) {
+        path.pending = { type: 'replace', at: now };
+        path.cooldownUntil = now + 220;
+        try { nm.send('act2.act_path_replace_c2s', { id: trunk.id }); }
+        catch { path.pending = null; }
+        return;
+      }
+      // 3) roll (cảm ứng) nếu còn slot chưa khóa
+      let locked = 0;
+      for (const n of nodes) if (n.is_lock) locked++;
+      if (locked >= openSlots.length) continue; // kín slot
+      const needRefresh = PATH_REFRESH_COST;
+      const needLock = PATH_LOCK_COST * locked;
+      if (getCount(PATH_REFRESH_GOODS) < needRefresh) continue;
+      if (needLock > 0 && getCount(PATH_LOCK_GOODS) < needLock) continue;
+      path.pending = { type: 'enlighten', at: now };
+      path.cooldownUntil = now + 650;
+      try { nm.send('act2.act_path_enlighten_c2s', { tab_id: tabId, path_cfg_id: trunk.path_id, path_id: trunk.id }); }
+      catch { path.pending = null; }
+      return;
+    }
+  };
+
+  // ============================================================
+  // AUTO PRAY (Cầu nguyện / Tượng): giữ dòng đã khóa và thuộc tính đã chọn
+  // ============================================================
+  // Cầu nguyện (Tượng): rarity cao nhất theo cấp + tối ưu % chỉ số buff
+  const autoPrayTick = () => {
+    if (!state.autoPray || !canSend()) return;
+    const nm = window.netManager;
+    const now = Date.now();
+    if (now < pray.cooldownUntil) return;
+    if (pray.pending) {
+      if (now - pray.pending.at > 4000) {
+        pray.pending = null;
+        pray.info = null;
+        pray.lastReq = 0;
+        pray.cooldownUntil = now + 800;
+      }
+      return;
+    }
+    if (!state.prayKeep.length) return;
+    if (now - pray.lastReq > 20000) {
+      pray.lastReq = now;
+      try { nm.send('home.home_farm_statue_info_c2s', {}); } catch {}
+    }
+    ensureRole(now);
+    const info = pray.info;
+    if (!info || !Array.isArray(info.tab_list)) return;
+    const tab = Number(info.tab) || 1;
+    const tinfo = info.tab_list.find((t) => t && Number(t.tab) === tab);
+    if (!tinfo || !Array.isArray(tinfo.attr_list)) return;
+    const keep = new Set((state.prayKeep || []).map(Number));
+    const attrs = tinfo.attr_list;
+    const valid = [];
+    let levelBlocked = false;
+    for (const e of attrs) {
+      if (!e || e.pos == null || e.pos === -1) continue;
+      const il = Number(e.is_lock) || 0;
+      if (il >= 2) { levelBlocked = true; continue; } // level lock/blocked
+      valid.push(e);
+    }
+    if (levelBlocked || !valid.length) return;
+    // Do not remove existing locks or roll away a requested attribute.
+    const desired = Object.fromEntries(valid.map(e=>[e.pos, +e.is_lock === 1 || keep.has(+e.attr_id)]));
+    let lockTarget = null;
+    for (const e of valid) {
+      const cur = Number(e.is_lock) === 1 ? 1 : 0;
+      const target = desired[e.pos] ? 1 : 0;
+      if (cur !== target) { lockTarget = { pos: e.pos, target }; break; }
+    }
+    if (lockTarget) {
+      pray.pending = { type:'lock', tab, pos:lockTarget.pos, at:now };
+      pray.cooldownUntil = now + 160;
+      try { nm.send('home.home_farm_statue_attr_lock_c2s', { tab, pos: lockTarget.pos }); }
+      catch { pray.pending = null; }
+      return;
+    }
+    // 2) draw nếu còn slot chưa khóa & đủ phí
+    let eligible = valid.length, locked = 0;
+    for (const e of valid) if (Number(e.is_lock) === 1) locked++;
+    if (locked >= eligible) return;
+    let cost = [9, -1];
+    try {
+      const sp = window.configStatue_spend && window.configStatue_spend.getDataByKey(locked);
+      if (sp && Array.isArray(sp.spend)) cost = sp.spend;
+    } catch {}
+    const goods = Number(cost[0]), qty = Number(cost[1]);
+    if (goods !== 9 || !(qty > 0) || getCount(goods) < qty) return;
+    pray.pending = { type: 'draw', at: now };
+    pray.cooldownUntil = now + 700;
+    try { nm.send('home.home_farm_statue_refresh_c2s', { tab }); }
+    catch { pray.pending = null; }
+  };
+
+  // ============================================================
+  // AUTO MINE (home.home_mine_*)
+  // ============================================================
+  const mineBlockFromCfg = (id) => {
+    try {
+      const grid = window.configMine_grid, tplTable = window.configMine_template;
+      if (!grid || !tplTable || !mine.areaCfg) return null;
+      const ROW = 7, COL = 6;
+      const t = Math.floor(id / 100);
+      const n = Math.floor((t - 1) / ROW) + 1;
+      const dataIndex = (t - (n - 1) * ROW - 1) * COL + (id % 100) - 1;
+      const cfgId = mine.areaCfg[n];
+      if (!cfgId) return null;
+      const tpl = tplTable.getDataByKey(cfgId);
+      if (!tpl || !tpl.arrange) return null;
+      const gridId = tpl.arrange[dataIndex];
+      const s = grid.getDataByKey(gridId);
+      if (!s) return null;
+      const isReward = ((s.goods && s.goods.length > 0) || (s.reward && s.reward != 0)) ? 1 : 0;
+      return { id, count: Number(s.num) || 0, is_reward: isReward };
+    } catch { return null; }
+  };
+
+  const autoMineTick = () => {
+    if (!state.autoMine || !canSend()) return;
+    const nm = window.netManager;
+    const now = Date.now();
+    if (mine.infoAfterAuto && now >= mine.infoAfterAuto) {
+      mine.infoAfterAuto = 0;
+      mine.lastReq = 0;
+    }
+    if (now - mine.lastReq > 8000) {
+      mine.lastReq = now;
+      try { nm.send('home.home_mine_info_c2s', {}); } catch {}
+    }
+    if (mine.autoPending) {
+      if (now - mine.autoPending.at > 2500) {
+        mine.autoBlockedUntil = now + 60000;
+        mine.autoPending = null;
+      } else return;
+    }
+    if (mine.pending) {
+      if (now - mine.pending.at > 1500) {
+        mine.blocked[mine.pending.id] = now + 30000;
+        mine.pending = null;
+      } else return;
+    }
+    if (now < mine.cooldownUntil) return;
+    if (now - bag.lastReq > 6000) requestBag();
+    // 1) ưu tiên đào sâu: dùng "Đi Xuống Một Mạch" (auto_type 1) nếu đã mở auto mine & đủ đồ
+    if (mine.baseline >= 1000 && now >= mine.autoCooldownUntil && now >= mine.autoBlockedUntil) {
+      for (const tool of MINE_TOOLS) {
+        const have = getCount(tool.gtid);
+        if (have >= tool.min) {
+          mine.autoPending = { at: now, gtid: tool.gtid };
+          mine.autoCooldownUntil = now + 2500;
+          try { nm.send('home.home_mine_auto_use_goods_c2s', { gtid: tool.gtid, auto_type: 1, num: have }); }
+          catch { mine.autoPending = null; }
+          return;
+        }
+      }
+    }
+    // 2) fallback thủ công: luôn ưu tiên hàng sâu nhất (id/100 lớn nhất), không đào ngang
+    const actives = mine.hasActives ? Object.keys(mine.actives) : null;
+    const ids = actives || Object.keys(mine.blocks);
+    if (!ids.length) return;
+    const blockedMap = mine.blocked;
+    let rewardReady = null;
+    let rewardReadyDepth = -1;
+    let dig = null;
+    let digDepth = -1;
+    let digReward = -1;
+    let digCount = Infinity;
+    for (let i = 0; i < ids.length; i++) {
+      const id = ids[i];
+      if (blockedMap[id] && blockedMap[id] > now) continue;
+      let b = mine.blocks[id];
+      if (!b || b.count == null || b.is_reward == null) {
+        const cfg = mineBlockFromCfg(Number(id));
+        if (!cfg) continue;
+        b = {
+          id: Number(id),
+          count: b && b.count != null ? b.count : cfg.count,
+          is_reward: b && b.is_reward != null ? b.is_reward : cfg.is_reward
+        };
+      }
+      const depth = Math.floor(Number(id) / 100);
+      if (b.is_reward === 1 && b.count <= 0) {
+        if (depth > rewardReadyDepth) { rewardReady = b; rewardReadyDepth = depth; }
+        continue;
+      }
+      if (b.count > 0) {
+        if (depth > digDepth ||
+            (depth === digDepth && (b.is_reward === 1 ? 1 : 0) > digReward) ||
+            (depth === digDepth && (b.is_reward === 1 ? 1 : 0) === digReward && b.count < digCount)) {
+          dig = b; digDepth = depth; digReward = b.is_reward === 1 ? 1 : 0; digCount = b.count;
+        }
+      }
+    }
+    // 3) thu hoạch ô quà sâu nhất đã xong
+    if (rewardReady) {
+      mine.pending = { id: rewardReady.id, type: 'reward', at: now };
+      mine.cooldownUntil = now + 200;
+      try { nm.send('home.home_mine_get_reward_c2s', { block_id: rewardReady.id }); }
+      catch { mine.pending = null; }
+      return;
+    }
+    // 4) đào ô sâu nhất bằng cuốc
+    if (dig && getCount(MINE_AXE) > 0) {
+      mine.pending = { id: dig.id, type: 'dig', at: now };
+      mine.cooldownUntil = now + 160;
+      try { nm.send('home.home_mine_use_goods_c2s', { goods_id: MINE_AXE, block_id: dig.id }); }
+      catch { mine.pending = null; }
+    }
+  };
+
+  // ============================================================
+  // AUTO SCIENCE (science.*) + auto speed-up (role_common_speed_c2s)
+  // ============================================================
+  let scienceTable;
+  const scienceGroups = new Map();
+  const scienceIds = (table, type) => {
+    if (table !== scienceTable || !scienceGroups.size) {
+      scienceGroups.clear();
+      scienceTable = table;
+      for (const row of table.getDatas?.() || []) {
+        if (!row) continue;
+        const key = Number(row.type);
+        if (!scienceGroups.has(key)) scienceGroups.set(key, new Set());
+        scienceGroups.get(key).add(Number(row.id));
+      }
+    }
+    return scienceGroups.get(type) || [];
+  };
+  const autoScienceTick = () => {
+    if ((!state.autoScience && !state.autoSciSpeed) || !canSend()) return;
+    const nm = window.netManager;
+    const now = Date.now();
+    if (sci.pending) {
+      const trp = sci.trees[sci.pending.treeKey];
+      if (trp && trp.etime > 0 && trp.doing === sci.pending.sid) sci.pending = null;
+      else if (now - sci.pending.at > 4000) {
+        if (trp && trp.doing === sci.pending.sid && !trp.etime) trp.doing = 0;
+        sci.blocked[sci.pending.sid] = now + 30000;
+        sci.pending = null;
+      }
+    }
+    if (sci.pending) return;
+    if (now - sci.lastReq > 8000) {
+      sci.lastReq = now;
+      try { nm.send('science.science_info_c2s', {}); } catch {}
+    }
+    if (now - bag.lastReq > 4000) requestBag();
+    ensureRole(now);
+    const nowSec = serverNow();
+    if (state.autoSciSpeed && now >= sci.cooldownUntil) {
+      for (const k in sci.trees) {
+        const tr = sci.trees[k];
+        if (!tr || !tr.doing) continue;
+        const remain = (Number(tr.etime) || 0) - nowSec;
+        if (!(remain > 1)) continue;
+        const key = tr.doing + ':' + tr.etime;
+        if (sci.speedSentKey === key && now - sci.speedSentAt < 800) continue;
+        let sent = false;
+        const goods = getCount(SPEED_GOODS);
+        if (goods > 0) {
+          const n = Math.min(goods, Math.ceil(remain / 300));
+          if (n > 0) {
+            try { nm.send('role.role_common_speed_c2s', { type: 2, goods_id: SPEED_GOODS, use_num: n, args1: 1 }); sent = true; } catch {}
+          }
+        } else {
+          const need = Math.ceil(remain / 10);
+          if (state.useGems && need > 0 && getCount(2) >= need) {
+            try { nm.send('role.role_common_speed_c2s', { type: 2, goods_id: 2, use_num: need, args1: 1 }); sent = true; } catch {}
+          }
+        }
+        if (sent) { sci.speedSentKey = key; sci.speedSentAt = now; sci.cooldownUntil = now + 250; return; }
+      }
+    }
+    if (!state.autoScience) return;
+    const table = window.configScience;
+    if (!table || typeof table.getDataByKeys !== 'function') return;
+    if (now < sci.cooldownUntil) return;
+    const typeKeys = Object.keys(sci.trees);
+    if (!typeKeys.length) return;
+    const levelOf = (id) => {
+      let lv = 0;
+      for (const k in sci.trees) {
+        const it = sci.trees[k] && sci.trees[k].items && sci.trees[k].items[id];
+        if (it && it.science_lv > lv) lv = it.science_lv;
+      }
+      return lv;
+    };
+    for (const k of typeKeys) {
+      const tr = sci.trees[k];
+      if (!tr || tr.doing) continue;
+      const typeNum = Number(k);
+      const allIds = new Set(Object.keys(tr.items || {}).map(Number));
+      for (const id of scienceIds(table, typeNum)) allIds.add(id);
+      for (const sid of allIds) {
+        if (!sid) continue;
+        if (sci.blocked[sid] && sci.blocked[sid] > now) continue;
+        const lv = levelOf(sid);
+        let nextCfg = null;
+        try { nextCfg = table.getDataByKeys('id', sid, 'level', lv + 1); } catch {}
+        if (!nextCfg) continue;
+        let ok = true;
+        const conds = nextCfg.condition || [];
+        if (Array.isArray(conds)) {
+          for (const c of conds) {
+            if (!Array.isArray(c)) continue;
+            if (levelOf(Number(c[0])) < (Number(c[1]) || 0)) { ok = false; break; }
+          }
+        }
+        if (!ok) continue;
+        const costs = nextCfg.cost || [];
+        if (!Array.isArray(costs) || costs.length && !afford(costs)) continue;
+        tr.doing = sid;
+        tr.requested = {id:sid,lv:lv+1};
+        tr.etime = 0;
+        sci.pending = { sid, treeKey: k, at: now };
+        sci.cooldownUntil = now + 250;
+        try { nm.send('science.science_research_c2s', { science_id: sid, science_lv: lv + 1 }); }
+        catch { tr.doing = 0; sci.pending = null; }
+        return;
+      }
+    }
+  };
+
+  // ============================================================
+  // AUTO FARM (home.home_farm_*)
+  // ============================================================
+  const FARM_FERTILIZERS = [112, 111, 113];
+  const autoFarmTick = () => {
+    if (!state.autoFarm || !canSend()) return;
+    const nm = window.netManager;
+    const now = Date.now();
+    if (now < farm.cooldownUntil) return;
+    if (farm.pending) {
+      if (now - farm.pending.at > 1300) {
+        farm.blocked[farm.pending.land_id] = now + 4000;
+        farm.pending = null;
+      } else return;
+    }
+    if (now - farm.lastReq > 6000) {
+      farm.lastReq = now;
+      try { nm.send('home.home_farm_info_c2s', { role_id: 0 }); } catch {}
+    }
+    if (now - bag.lastReq > 4000) requestBag();
+    const ids = Object.keys(farm.lands);
+    if (!ids.length) return;
+    const cropOf = (l) => {
+      const c = l && l.crop;
+      if (!c || typeof c !== 'object' || c.state == null || !Number.isFinite(Number(c.state))) return null;
+      return c;
+    };
+    const blocked = (id) => farm.blocked[id] && farm.blocked[id] > now;
+    // 1) thu hoạch: MATURE(2) -> pick, WAIT_FETCH(4) -> harvest
+    for (const id of ids) {
+      const l = farm.lands[id];
+      const c = cropOf(l);
+      if (!c || blocked(l.id)) continue;
+      const st = Number(c.state);
+      if (st === 2) {
+        farm.pending = { land_id: l.id, at: now };
+        farm.cooldownUntil = now + 160;
+        try { nm.send('home.home_farm_pick_c2s', { role_id: 0, land_id: l.id }); } catch {}
+        return;
+      }
+      if (st === 4) {
+        farm.pending = { land_id: l.id, at: now };
+        farm.cooldownUntil = now + 160;
+        try { nm.send('home.home_farm_harvest_c2s', { land_id: l.id }); } catch {}
+        return;
+      }
+    }
+    // 2) tăng tốc (bón phân): GROWING(1) + còn thời gian -> fertilize
+    const nowSec = serverNow();
+    const goodsTable = window.configGoods;
+    for (const id of ids) {
+      const l = farm.lands[id];
+      const c = cropOf(l);
+      if (!c || blocked(l.id) || Number(c.state) !== 1) continue;
+      const remain = (Number(c.end_time) || 0) - (Number(c.acc_time) || 0) - nowSec;
+      if (!(remain > 1)) continue;
+      let fid = 0, per = 0, have = 0;
+      for (const g of FARM_FERTILIZERS) {
+        const cnt = getCount(g);
+        if (cnt <= 0) continue;
+        let eff = 0;
+        try {
+          const row = goodsTable && goodsTable.getDataByKey(g);
+          eff = row && Array.isArray(row.effect) ? Number(row.effect[1]) || 0 : 0;
+        } catch {}
+        if (eff > 0) { fid = g; per = eff; have = cnt; break; }
+      }
+      if (!fid) continue;
+      const num = Math.min(have, Math.max(1, Math.ceil(remain / per)));
+      if (!(num > 0)) continue;
+      farm.pending = { land_id: l.id, at: now };
+      farm.cooldownUntil = now + 220;
+      try { nm.send('home.home_farm_fertilize_c2s', { role_id: 0, land_id: l.id, fertilizer_id: fid, num }); }
+      catch { farm.pending = null; }
+      return;
+    }
+    // 3) gieo: chọn loại hạt (ưu tiên loại đã chọn trong UI, không có thì tự động)
+    let seed = 0;
+    const chosen = Number(state.farmSeed) || 0;
+    if (chosen && getCount(chosen) > 0) seed = chosen;
+    if (!seed) {
+      for (const g of FARM_SEEDS) { if (getCount(g) > 0) { seed = g; break; } }
+    }
+    if (!seed) return;
+    for (const id of ids) {
+      const l = farm.lands[id];
+      if (!l || blocked(l.id)) continue;
+      const c = cropOf(l);
+      if (c && Number(c.state) !== 0) continue;
+      farm.pending = { land_id: l.id, at: now };
+      farm.cooldownUntil = now + 180;
+      try { nm.send('home.home_farm_plant_c2s', { seed_id: seed, land_id: l.id }); } catch {}
+      return;
+    }
+  };
+
+  // ============================================================
+  // AUTO DUNGEON — quét phó bản nhanh (dungeon_sweep_c2s)
+  // ============================================================
+  const enterDungeonBattle = (d, level) => {
+    try {
+      const ui = window.uiMgr;
+      if (!ui || typeof ui.openView !== 'function') return false;
+      const existing = typeof ui.getOpenView === 'function' ? ui.getOpenView('DungeonLevelView') : null;
+      if (existing) return false;
+      const view = ui.openView('DungeonLevelView', d);
+      if (!view || !view.btnGoto) return false;
+      try { view.data = d; } catch {}
+      try { view.curLevel = Math.max(1, Number(level) || Number(d.max_level) || 1); } catch {}
+      try { if (typeof view.updateInfo === 'function') view.updateInfo(); } catch {}
+      later(() => {
+        if (!state.autoDungeon || !canSend() || (ui.getOpenView && ui.getOpenView('DungeonLevelView') !== view)) return;
+        try { view.btnGoto.emit('click'); } catch {}
+        later(() => { try { if (view.close) view.close(); } catch {} }, 700);
+      }, 150);
+      return true;
+    } catch { return false; }
+  };
+
+  const autoDungeonTick = () => {
+    if (!state.autoDungeon || !canSend()) return;
+    const nm = window.netManager;
+    const now = Date.now();
+    // đang đánh/đang load trận thì chờ
+    try {
+      const bm = window.battleMain;
+      if (bm && bm.runState !== 1) return; // RunState.Stop = 1
+    } catch {}
+    if (now < dung.cooldownUntil) return;
+    if (now - Math.max(tower.lastReq, dung.lastReq) > 8000) {
+      dung.lastReq = now;
+      try { nm.send('dungeon.dungeon_list_c2s', {}); } catch {}
+    }
+    if (dung.pending) {
+      if (now - dung.pending.at > 2000) {
+        dung.blocked[dung.pending.type] = now + 300000;
+        dung.pending = null;
+      } else return;
+    }
+    if (now - bag.lastReq > 4000) requestBag();
+    for (let i = 0; i < DUNG_TYPES.length; i++) {
+      const type = DUNG_TYPES[i];
+      const d = dung.list[type];
+      if (!d) continue;
+      if (dung.blocked[type] && dung.blocked[type] > now) continue;
+      const maxL = Number(d.max_level) || 0;
+      if (!(maxL > 0)) continue;
+      const ticket = DUNG_TICKET[type];
+      if (ticket && getCount(ticket) <= 0) continue;
+      if (dung.enterBlocked[type] && dung.enterBlocked[type] > now) continue;
+      if (tower.pending || now - tower.lastEnterAt < 2500 || now - dung.lastEnterAt < 5000) continue;
+      // Luôn vào tầng cao nhất đang mở để leo max
+      const ok = enterDungeonBattle(d, maxL);
+      dung.lastEnterAt = now;
+      if (ok) { dung.cooldownUntil = now + 2000; return; }
+      dung.enterBlocked[type] = now + 15000;
+    }
+  };
+
+  // AUTO THÁP VÕ HỒN (dungeon type 11 = Fate): leo tầng max_level hiện tại
+  const autoFateTowerTick = () => {
+    if (!state.autoFateTower || !canSend()) return;
+    const nm = window.netManager;
+    const now = Date.now();
+    try {
+      const bm = window.battleMain;
+      if (bm && bm.runState !== 1) return;
+    } catch {}
+    if (now < tower.blockedUntil || now < tower.cooldownUntil) return;
+    if (now - Math.max(tower.lastReq, dung.lastReq) > 6000) {
+      tower.lastReq = now;
+      try { nm.send('dungeon.dungeon_list_c2s', {}); } catch {}
+    }
+    if (tower.pending) {
+      if (now - tower.pending.at > 2500) {
+        tower.pending = null;
+        tower.blockedUntil = now + 60000;
+      } else return;
+    }
+    const d = dung.list[FATE_TOWER_TYPE];
+    if (!d) return;
+    const level = Math.max(1, Number(d.max_level) || 1);
+    let cfg = null;
+    try { cfg = window.configFate_chapter && window.configFate_chapter.getDataByKey(level); } catch {}
+    if (!cfg || !cfg.bossModel) {
+      tower.blockedUntil = now + 300000;
+      return;
+    }
+    const ui = window.uiMgr, cdc = window.chapterDataCache, bm = window.battleMain;
+    if (!ui || !cdc || !bm || typeof bm.enterChapter !== 'function') return;
+    if (Number(cdc.currentLoadType) !== 0) return;
+    if (dung.pending || now - dung.lastEnterAt < 2500 || now - tower.lastEnterAt < 6000) return;
+    try {
+      if (typeof ui.closeAllView === 'function') ui.closeAllView(['MainView', 'MessageView', 'GuideView', 'BattleHubView']);
+    } catch {}
+    cdc.battleData = null;
+    cdc.chapterType = FATE_TOWER_TYPE;
+    cdc.currentLoadType = FATE_TOWER_TYPE;
+    cdc.curDungeonId = level;
+    tower.pending = { at: now, level };
+    tower.lastEnterAt = now;
+    tower.cooldownUntil = now + 2500;
+    try {
+      nm.send('dungeon.dungeon_battle_start_c2s', { type: FATE_TOWER_TYPE, level });
+      bm.enterChapter(cfg.bossModel);
+    } catch {
+      cdc.currentLoadType = 0;
+      tower.pending = null;
+      tower.blockedUntil = now + 60000;
+    }
+  };
+  // ============================================================
+  // AUTO VÕ HỒN (fate pray): cầu nguyện + tự phân tách
+  // ============================================================
+  const autoFateTick = () => {
+    if (!state.autoFate || !canSend()) return;
+    const nm = window.netManager;
+    const now = Date.now();
+    if (now < fate.cooldownUntil) return;
+    if (fate.pending) {
+      if (now - fate.pending.at > 1600) { fate.autoSig = ''; fate.pending = null; fate.cooldownUntil = now + 900; return; } else return;
+    }
+    if (now - fate.lastReq > (fate.known ? 12000 : 4000)) {
+      fate.lastReq = now;
+      try { nm.send('fate.fate_pray_info_c2s', {}); } catch {}
+    }
+    if (now - bag.lastReq > 4000) requestBag();
+    // đồng bộ auto phân tách + filter
+    if (!fate.known) return;
+    const wantAuto = state.fateDismantle ? 1 : 0;
+    const wantType = [1, 2, 3].includes(Number(state.fateDType)) ? Number(state.fateDType) : 1;
+    if (fate.isAuto !== wantAuto || (wantAuto && fate.dimType !== wantType)) {
+      const sig = wantAuto + ':' + wantType;
+      if (fate.autoSig !== sig) {
+        fate.autoSig = sig;
+        fate.pending = { type: 'auto', at: now };
+        fate.cooldownUntil = now + 300;
+        try { nm.send('fate.fate_pray_set_auto_c2s', { is_auto_dismantle: wantAuto, dismantle_type: wantType }); }
+        catch { fate.pending = null; fate.autoSig = ''; }
+        return;
+      }
+      return;
+    }
+    const cnt = getCount(1021);
+    const mode = state.fateMode;
+    let type = 0;
+    if (mode === '10') { if (cnt >= 10) type = 10; }
+    else if (mode === '1') { if (cnt >= 1) type = 1; }
+    else { if (cnt >= 10) type = 10; else if (cnt >= 1) type = 1; }
+    if (!type) return;
+    fate.pending = { type: 'pray', at: now };
+    fate.lastPrayAt = now;
+    fate.cooldownUntil = now + 420;
+    try { nm.send('fate.fate_pray_c2s', { type }); } catch { fate.pending = null; }
+  };
+
+  // ============================================================
+  // AUTO EQUIP: theo bảng "Tự động thắp đèn" (localStorage autoOpenCondition_<roleId>)
+  // ============================================================
+  function gearFilter(now) {
+    if (equip.cond && now < equip.condAt + 1000) return equip.cond;
+    let cfg;
+    try {
+      const raw = localStorage.getItem('autoOpenCondition_' + ownRoleId);
+      cfg = raw ? JSON.parse(raw) : {quality:3,attr:[]};
+    } catch {}
+    if (!cfg || !Array.isArray(cfg.attr)) {
+      equip.note = 'Kiểm tra bộ lọc đèn';
+      return null;
+    }
+    equip.note = '';
+    const groups = cfg.attr.filter(g => +g?.isUsing === 1 && Array.isArray(g.attr))
+      .map(g => g.attr.map(Number).filter(Boolean));
+    equip.condAt = now;
+    return equip.cond = {quality:Number(cfg.quality ?? 3),groups};
+  }
+  function equipMatchesFilter(item, cfg, filter) {
+    if (!(+cfg.quality >= filter.quality)) return false;
+    if (Number(cfg.wearable || 0) && +window.configJobs?.getDataByKey(player.job)?.type !== +cfg.wearable) return false;
+    return !filter.groups.length || filter.groups.some(group => group.every(id => item.rand.some(x => x.k === id)));
+  }
+  function isBetterEquip(item, current) {
+    if (!current) return true;
+    if (!current.base.length || !item.base.length) return false;
+    const stats = new Map(item.base.map(x => [x.k,x.v]));
+    let better = false;
+    for (const x of current.base) {
+      const v = stats.get(x.k) ?? 0;
+      if (!(v >= x.v)) return false;
+      if (v > x.v) better = true;
+    }
+    return better;
+  }
+  function confirmWear() {
+    const p = equip.pending;
+    if (!p) return;
+    const item = equip.items[p.id];
+    if (item?.location !== p.part || item.tab !== p.tab) return;
+    equip.pending = null;
+    equip.ok = (equip.ok || 0) + 1;
+    equip.note = '';
+    const old = equip.items[p.old];
+    if (old && old.location === p.part && old.tab === p.tab) old.location = 0;
+    equip.sorted = null;
+    if (p.view && state.lessFx && state.autoEquip) later(()=>{
+      const view = window.uiMgr?.getOpenView?.('EquipEditView');
+      if (state.autoEquip && state.lessFx && view === p.view && +view.curTab === p.tab &&
+          (view.currentEquipId == p.id || view.wearingEquipId == p.id && view.currentEquipId == p.old)) view.close?.();
+    },100);
+  }
+  function openedGear(ids) {
+    if (!state.autoEquip || !Array.isArray(ids)) return;
+    if (ids.some(id=>!equip.items[id]) && Date.now()-equip.lastReq > 1000) equip.lastReq = 0;
+    equip.sorted = null;
+  }
+  function autoEquipTick() {
+    const now = Date.now(), nm = window.netManager;
+    if (equip.pending) {
+      if (now - equip.pending.at < 4000) return;
+      equip.blk[equip.pending.id] = now + 20000;
+      equip.pending = null;
+      equip.note = 'Chưa xác nhận, đang đồng bộ';
+      equip.lastReq = 0;
+      equip.loaded = false;
+    }
+    if (now - equip.lastReq > (equip.loaded && equip.tabReady ? 20000 : 5000)) {
+      equip.lastReq = now;
+      nm.send('equip.equip_tab_info_c2s',{});
+      nm.send('equip.equip_info_c2s',{});
+    }
+    ensureRole(now);
+    const table = window.configEquipment, tab = equip.tab;
+    if (!equip.loaded || !equip.tabReady || !ownRoleId || !table?.getDataByKey) return;
+    const filter = gearFilter(now);
+    if (!filter) return;
+    if (!equip.sorted || equip.sorted.table !== table || equip.sorted.tab !== tab) {
+      const worn = {}, bag = [];
+      let complete = true;
+      for (const item of Object.values(equip.items)) {
+        if (item.location && item.tab === tab) worn[item.location] = item;
+        if (item.location || item.tab && item.tab !== tab) continue;
+        const cfg = table.getDataByKey(item.config_id);
+        if (cfg?.part > 0) bag.push({item,cfg}); else complete = false;
+      }
+      bag.sort((a,b)=> b.cfg.quality-a.cfg.quality || b.item.equip_lv-a.item.equip_lv);
+      equip.sorted = {worn,bag,table:complete ? table : null,tab};
+    }
+    const {worn,bag} = equip.sorted;
+    for (const {item,cfg} of bag) {
+      const id = item.equip_id, part = +cfg.part, cur = worn[part];
+      if (equip.blk[id] > now || !equipMatchesFilter(item,cfg,filter) || !isBetterEquip(item,cur)) continue;
+      const view = window.uiMgr?.getOpenView?.('EquipEditView');
+      if (view?.waitingBack) return;
+      equip.pending = {id,part,tab,at:now,old:cur?.equip_id,view:view?.currentEquipId == id ? view : null};
+      equip.cooldownUntil = now + 280;
+      nm.send('equip.equip_wear_c2s',{tab_id:tab,equip_id:id});
+      return;
+    }
+    equip.cooldownUntil = now + 350;
+  }
+
+  const statFormat = new Intl.NumberFormat('vi-VN',{notation:'compact',maximumFractionDigits:1});
+  const fullFormat = new Intl.NumberFormat('vi-VN',{maximumFractionDigits:0});
+  const compactStat = value => Number.isFinite(value) ? statFormat.format(value) : '—';
+  const fullStat = value => Number.isFinite(value) ? fullFormat.format(value) : '—';
+  function battleStatus() {
+    if (state.minimized || $('auto').hidden) return;
+    const bm = window.battleMain, data = bm?.mainCtr?.player?.data;
+    const stat = id => {
+      try { return data?.getAttrib?.(id) ?? data?.attribs?.[id]?.value; } catch { return undefined; }
+    };
+    const attack = stat(1001), hp = data?.currenHp ?? data?.currentHp, max = stat(1002) ?? data?.maxHp;
+    text($('speedValue'),Number.isFinite(bm?.timeScale) ? `×${bm.timeScale}` : '—');
+    text($('attackValue'),compactStat(attack));
+    text($('hpValue'),max>0 ? `${compactStat(hp)} / ${compactStat(max)}` : compactStat(hp));
+    const title = `Tấn công: ${fullStat(attack)} · HP: ${fullStat(hp)} / ${fullStat(max)} · Phòng thủ: ${fullStat(stat(1024))}`;
+    if ($('hpValue').title !== title) $('attackValue').title = $('hpValue').title = title;
+  }
+  function speedMessage(value) {
+    $('speedNote').hidden = false;
+    text($('speedNote'),value);
+  }
+  on($('battleSpeed'),'click',()=>{
+    if (state.paused) return speedMessage('Bấm Tiếp tục trước khi mở tăng tốc.');
+    if (!online) return speedMessage('Chờ kết nối game.');
+    if (window.battleMain?.timeScale >= 2) return speedMessage('Trận đang được tăng tốc.');
+    const cc = window.cc;
+    try {
+      const top = window.uiMgr?.getOpenView?.('MainView')?.subRoots?.MainView_PlayerTop;
+      const node = top?.btnSpeed;
+      if (node?.activeInHierarchy && node.isValid !== false && typeof node.emit === 'function') {
+        const button = node.getComponent?.(cc?.Button || 'cc.Button');
+        if (button?.interactable !== false && button?.enabled !== false) {
+          node.emit('click',button);
+          speedMessage('Đã chọn tăng tốc. Xem điều kiện ×2 trong cửa sổ của game.');
+          return;
+        }
+      }
+    } catch (err) { report('Tăng tốc',err); }
+    speedMessage('Chưa thấy nút ×2. Về màn hình chính và kiểm tra tính năng tăng tốc đã mở chưa.');
+  });
+  for (const button of all('[data-keep]')) on(button,'click',()=>{
+    refreshLists();
+    const attr = Number(button.dataset.keep);
+    const found = [];
+    for (const [id] of lists) {
+      const input = $(id).querySelector(`input[value="${attr}"]`);
+      if (!input) continue;
+      if (!input.checked) input.click();
+      found.push(id==='pathKeep'?'Con đường':'Cầu nguyện');
+    }
+    text($('keepNote'),found.length ? `Đang giữ ${button.textContent}: ${found.join(', ')}.` : `Chưa có ${button.textContent} trong danh sách buff đã tải.`);
+  });
+  const currentStageText = () => {
+    try {
+      const bm = window.battleMain;
+      const cdc = window.chapterDataCache;
+      const type = Number((bm && bm.data && bm.data.chapterType) || (cdc && cdc.chapterType) || 0);
+      if (type === 1) {
+        const id = Number((bm && bm.data && bm.data.chapterId) || (cdc && cdc.curChapterId) || 0);
+        if (!id) return '';
+        let ch = null;
+        try { ch = cdc && typeof cdc.getChapterConfig === 'function' ? cdc.getChapterConfig(id) : null; } catch {}
+        if (ch && ch.chapter != null && ch.section != null) return `${ch.chapter} - ${ch.section}`;
+        return 'Ải ' + id;
+      }
+      const id = Number((bm && bm.data && bm.data.chapterId) || (cdc && cdc.curDungeonId) || 0);
+      return id > 0 ? 'Ải ' + id : '';
+    } catch { return ''; }
+  };
+
+  // Preserve values owned by the game, including pre-existing simplified models.
+  const overrides = new Map();
+  const backdrop = document.getElementById('GameCanvas') && document.getElementById('backdrop');
+  const originalBackdrop = backdrop?.style.display;
+  function setBackdrop(hide) {
+    if (!backdrop) return;
+    if (hide && backdrop.style.display !== 'none') backdrop.style.display = 'none';
+    else if (!hide && backdrop.style.display === 'none') backdrop.style.display = originalBackdrop;
+  }
+  function release(key) {
+    const o = overrides.get(key);
+    if (!o) return;
+    overrides.delete(key);
+    try {
+      if (o.bit) o.obj[key] = (o.obj[key] & ~o.bit) | (o.before & o.bit);
+      else if (o.obj[key] === o.value) o.obj[key] = o.before;
+    } catch (e) { report(key,e); }
+  }
+  function adjust(obj,key,value,bit=0) {
+    try {
+      if (overrides.get(key)?.obj !== obj || value == null) release(key);
+      if (!obj || value == null || !(key in obj)) return;
+      const current = obj[key];
+      if (typeof current !== typeof value || (typeof current === 'number' && !Number.isFinite(current))) return;
+      const o = overrides.get(key) || {obj, before:current, bit};
+      if (bit) value = current | bit;
+      else if (key !== 'visibility' && typeof value === 'number') value = Math.min(o.before, value);
+      if (current !== value) {
+        obj[key] = value;
+        o.value = value;
+        overrides.set(key,o);
+      }
+    } catch (e) { report(key,e); }
+  }
+  let camera, scene;
+  function visuals() {
+    const cc = window.cc, bm = window.battleMain;
+    const minimum = state.profile === 'minimum';
+    const limited = state.profile !== 'original';
+    setBackdrop(limited);
+    const pipeline = cc?.director?.root?.pipeline;
+    adjust(cc?.game,'frameRate',limited ? (minimum ? 15 : 30) : null);
+    adjust(pipeline,'shadingScale',limited ? (minimum ? 0.5 : 0.75) : null);
+    adjust(bm,'hideText',state.lessFx ? true : null);
+    adjust(bm,'battleFlag',state.lessFx ? 16 : null,16);
+    const hide = state.dimBattle && bm?.runState === 0;
+    if (hide) {
+      const current = cc?.director?.getScene?.();
+      if (current !== scene || !camera || camera.isValid === false || camera.node?.isValid === false ||
+        (window.cameraMgr?.battleCamera && camera !== window.cameraMgr.battleCamera)) {
+        scene = current;
+        camera = window.cameraMgr?.battleCamera ||
+          (current && cc.find?.('BattleRoot/BattleCamera',current)?.getComponent?.(cc.Camera));
+      }
+    }
+    adjust(hide ? camera : null,'visibility',hide ? 0 : null);
+    const stage = hide && camera?.visibility === 0 ? currentStageText() : '';
+    text($('stage'),stage);
+    if ($('stage').hidden === !!stage) $('stage').hidden = !stage;
+    if (!$('video').hidden) {
+      const fps = cc?.game?.frameRate;
+      const scale = pipeline?.shadingScale;
+      const summary = fps ? `${fps} FPS · ${scale > 0 ? Math.round(scale*100)+'% dựng hình' : 'Chưa có tỷ lệ dựng hình'}` : 'Đang chờ bộ dựng hình…';
+      text($('actual'), summary + (hide && !camera ? ' · Chưa tìm thấy camera trận' : ''));
+    }
+  }
+
+  const fold = s => s.toLowerCase().normalize('NFD').replace(/\p{M}/gu,'').replaceAll('đ','d').trim();
+  const lists = [['pathKeep','configPath_affix'],['prayKeep','configStatue_attr']];
+  const sources = new Map();
+  const filter = id => {
+    const query = fold($(id+'Query').value);
+    for (const label of $(id).children) label.hidden = !label.dataset.search.includes(query);
+  };
+  const countKept = id => text($(id+'Count'),`${state[id].length} đã chọn`);
+  for (const [id] of lists) {
+    countKept(id);
+    on($(id+'Query'),'input',()=>filter(id));
+    on($(id),'change',({target})=>{
+      const set = new Set(state[id]);
+      if (target.checked) set.add(+target.value); else set.delete(+target.value);
+      state[id] = [...set];
+      countKept(id);
+      save();
+    });
+  }
+  function refreshLists() {
+    if (state.minimized) return;
+    if (!$('auto').hidden && state.autoFarm) {
+      for (const option of $('farmSeed').options) {
+        if (+option.value && !option.dataset.named) {
+          const name = window.configGoods?.getDataByKey?.(+option.value)?.name;
+          if (name) { option.textContent = name; option.dataset.named = '1'; }
+        }
+      }
+    }
+    if ($('buff').hidden) return;
+    for (const [id,key] of lists) {
+      const table = window[key], attrs = window.configAttribute;
+      const last = sources.get(id);
+      if (!table || (last?.table === table && last.attrs === attrs && last.complete)) continue;
+      const rows = table.getDatas?.();
+      if (!rows?.length) continue;
+      const ids = new Set(rows.map(row=>Number(row?.attr_id)).filter(n=>n>0));
+      let complete = true;
+      const names = Array.from(ids, n=>{
+        const label = attrs?.getDataByKey?.(n)?.name;
+        if (!label) complete = false;
+        return [n,String(label || 'Buff #'+n)];
+      });
+      const signature = JSON.stringify(names);
+      sources.set(id,{table,attrs,complete,signature});
+      if (last?.signature === signature) continue;
+      const fragment = document.createDocumentFragment();
+      for (const [n,name] of names.sort((a,b)=>a[1].localeCompare(b[1],'vi'))) {
+        const label = document.createElement('label'), input = document.createElement('input');
+        input.type = 'checkbox';
+        input.value = n;
+        input.checked = state[id].includes(n);
+        label.dataset.search = fold(name);
+        label.append(input,name);
+        fragment.append(label);
+      }
+      $(id).replaceChildren(fragment);
+      filter(id);
+    }
+  }
+
+    const fireClick = (pt) => {
+    if (!pt) return false;
+    const prevPE = root.style.pointerEvents;
+    root.style.pointerEvents = 'none';
+    const el = document.elementFromPoint(pt.x, pt.y) || document.querySelector('canvas');
+    root.style.pointerEvents = prevPE;
+    if (!el) return false;
+
+    const base = {
+      bubbles: true,
+      cancelable: true,
+      view: window,
+      clientX: pt.x,
+      clientY: pt.y,
+      button: 0,
+      buttons: 1
+    };
+
+    try { el.dispatchEvent(new PointerEvent('pointerdown', { ...base, pointerId: 1, pointerType: 'mouse', isPrimary: true })); } catch {}
+    el.dispatchEvent(new MouseEvent('mousedown', base));
+    try { el.dispatchEvent(new PointerEvent('pointerup', { ...base, buttons: 0, pointerId: 1, pointerType: 'mouse', isPrimary: true })); } catch {}
+    el.dispatchEvent(new MouseEvent('mouseup', { ...base, buttons: 0 }));
+    el.dispatchEvent(new MouseEvent('click', { ...base, buttons: 0 }));
+    return true;
+  };
+
+  const setNativeValue = (el, val) => {
+    const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+    if (setter) setter.call(el, val);
+    else el.value = val;
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+
+  const confirmInput = (el) => {
+    const ev = { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true };
+    el.dispatchEvent(new KeyboardEvent('keydown', ev));
+    el.dispatchEvent(new KeyboardEvent('keypress', ev));
+    el.dispatchEvent(new KeyboardEvent('keyup', ev));
+    el.blur();
+  };
+
+  const codes = () => [...new Set(state.codesText.split(/\r?\n/).map(l=>l.split('|')[0].trim()).filter(l=>l && !l.startsWith('#')))];
+  const progress = value => text($('progress'),value);
+  function cancelPick() {
+    if (!picking) return;
+    picking = '';
+    setMini(false);
+    syncCode();
+    message('Đã hủy chọn vị trí');
+  }
+  function syncCode() {
+    text($('codeCount'),`${codes().length} mã`);
+    $('points').hidden = state.apiMode;
+    $('delayClose').disabled = state.apiMode || !!job;
+    $('delayStep').min = state.apiMode ? 500 : 20;
+    $('delayStep').value = Math.max(+$('delayStep').min,state.delayStep);
+    text($('codeHint'),state.apiMode ? 'Bỏ qua mã trùng. Các lần gửi cách nhau ít nhất 500 ms.' : 'Mở màn hình đổi mã, rồi chọn các vị trí trên game.');
+    for (const node of all('[data-pick]')) {
+      node.setAttribute('aria-pressed',String(node.dataset.pick === picking));
+      node.classList.toggle('set',!!state.coords[node.dataset.pick]);
+    }
+    for (const id of ['apiMode','clear','codesText','delayStep','delayCycle','maxCycles']) $(id).disabled = !!job;
+    text($('start'),job ? 'Dừng · F8' : 'Gửi mã · F8');
+  }
+  for (const b of all('[data-pick]')) on(b,'click',()=>{
+    if (job) return;
+    picking = b.dataset.pick;
+    syncCode();
+    setMini(true);
+    text($('connection'),'Chọn vị trí');
+  });
+  on(window,'click',e=>{
+    if (!picking || e.composedPath().includes(root)) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    state.coords[picking] = {x:e.clientX,y:e.clientY,w:innerWidth,h:innerHeight};
+    picking = '';
+    setMini(false);
+    syncCode();
+    save();
+    message('Đã lưu vị trí');
+  },{capture:true});
+  const findInput = () => {
+    const el = document.activeElement;
+    if (!el?.matches('textarea,input[type=text],input:not([type])') || el.disabled || el.readOnly || !el.getClientRects().length) return;
+    if (/password|username|email/i.test(el.autocomplete) || el.form?.querySelector('input[type=password]')) return;
+    return el;
+  };
+  function stop(why='Đã dừng gửi mã') {
+    if (!job) return;
+    const oldJob = job;
+    job = null;
+    oldJob.abort();
+    progress(why);
+    message(why);
+    syncCode();
+  }
+  async function run() {
+    if (disposed || job || picking) return;
+    const batch = codes(), api = state.apiMode, pts = state.coords;
+    if (!batch.length) return message('Chưa có mã hợp lệ');
+    if (state.paused) return message('Bấm Tiếp tục trước khi gửi');
+    if (api && !canSend()) return message('Chưa kết nối game');
+    if (!api && (!pts.input || !pts.submit)) return message('Hãy chọn ô nhập và nút đổi');
+    const token = job = new AbortController();
+    const {signal} = token;
+    const wait = ms => new Promise((resolve,reject)=>{
+      const abort = () => { clearTimeout(timer); reject(signal.reason); };
+      const timer = setTimeout(()=>{ signal.removeEventListener('abort',abort); resolve(); }, ms);
+      signal.addEventListener('abort',abort,{once:true});
+      if (signal.aborted) abort();
+    });
+    const click = pt => {
+      if (pt.w !== innerWidth || pt.h !== innerHeight) throw Error('Hãy chọn lại vị trí sau khi đổi kích thước');
+      if (!fireClick(pt)) throw Error('Không bấm được vị trí đã chọn');
+    };
+    const nm = window.netManager;
+    syncCode();
+    message('Đang gửi mã…');
+    let sent = 0;
+    try {
+      for (let cycle=0; cycle<state.maxCycles; cycle++) {
+        for (const code of batch) {
+          signal.throwIfAborted();
+          if (api) {
+            if (!canSend() || nm !== window.netManager) throw Error('Mất kết nối game');
+            if (nm.send('goods.goods_gift_code_c2s',{gift_code:code}) === false) throw Error('Gửi mã thất bại');
+          } else {
+            click(pts.input);
+            await wait(state.delayStep);
+            const input = findInput();
+            if (!input) throw Error('Không thấy ô nhập mã đang chọn');
+            setNativeValue(input,code);
+            await wait(60);
+            confirmInput(input);
+            await wait(state.delayStep);
+            click(pts.submit);
+          }
+          sent++;
+          progress(`Đã gửi ${sent}/${batch.length*state.maxCycles} · ${code}`);
+          if (!api) {
+            await wait(state.delayClose);
+            if (pts.close) click(pts.close);
+          }
+          if (sent < batch.length*state.maxCycles) await wait(Math.max(api ? 500 : 20,state.delayStep));
+        }
+        if (cycle+1 < state.maxCycles) await wait(state.delayCycle);
+      }
+      message(`Đã gửi ${sent} mã`);
+    } catch (e) {
+      if (!signal.aborted) { message('Gửi mã bị gián đoạn'); progress(e.message || 'Lỗi gửi mã'); }
+    } finally {
+      if (job === token) { job = null; syncCode(); }
+    }
+  }
+  on($('codesText'),'input',()=>{ state.codesText = $('codesText').value; save(); text($('codeCount'),`${codes().length} mã`); });
+  on($('clear'),'click',()=>{ state.codesText = $('codesText').value = ''; progress(''); save(); syncCode(); });
+  on($('copy'),'click',async()=>{
+    const batch = codes().join('\n');
+    if (!batch) return message('Chưa có mã hợp lệ');
+    try { await navigator.clipboard.writeText(batch); message('Đã sao chép mã'); }
+    catch {
+      const field = document.createElement('textarea');
+      field.value = batch;
+      shadow.append(field);
+      field.select();
+      try { if (!document.execCommand('copy')) throw Error(); message('Đã sao chép mã'); }
+      catch { $('codesText').select(); message('Nhấn Ctrl+C để sao chép danh sách'); }
+      finally { field.remove(); }
+    }
+  });
+  const toggleRun = ()=>job ? stop() : run();
+  on($('start'),'click',toggleRun);
+  on(window,'keydown',e=>{
+    if (e.key === 'Escape') cancelPick();
+    if (e.key === 'F8' && !e.repeat && !e.isComposing) { e.preventDefault(); toggleRun(); }
+  });
+  on($('dump'),'click',()=>{
+    try {
+      const out = {};
+      for (const name of Object.keys(window)) {
+        if (!/^config[A-Z]/.test(name)) continue;
+        try {
+          const rows = window[name]?.getDatas?.();
+          if (Array.isArray(rows)) out[name.slice(6)] = rows.map(r=>r?._data || r);
+        } catch {}
+      }
+      if (!Object.keys(out).length) return message('Chưa có dữ liệu cấu hình');
+      const a = document.createElement('a');
+      a.download = 'nam-lun-config.json';
+      a.href = URL.createObjectURL(new Blob([JSON.stringify(out)],{type:'application/json'}));
+      a.click();
+      setTimeout(()=>URL.revokeObjectURL(a.href),1500);
+      message('Đã xuất cấu hình');
+    } catch { message('Không thể xuất cấu hình'); }
+  });
+
+  const delayed = new Set();
+  function later(fn,ms) {
+    const id = setTimeout(()=>{
+      delayed.delete(id);
+      if (!disposed && !state.paused && canSend()) fn();
+    },ms);
+    delayed.add(id);
+  }
+  function clearDelayed() {
+    delayed.forEach(clearTimeout);
+    delayed.clear();
+  }
+  function closeResult(name,key) {
+    if (!state.lessFx || !enabled(key) || state.paused) return;
+    later(()=>{
+      if (enabled(key) && state.lessFx) window.uiMgr?.getOpenView?.(name)?.close?.();
+    },120);
+  }
+  const caches = [bag,resCounts,drawBlocked,coll,mine,sci,farm,dung,tower,relic,furn,path,pray,fate,equip,player,levels,rewards];
+  const clean = JSON.stringify(caches);
+  function resetData() {
+    clearDelayed();
+    stop('Đã đổi kết nối');
+    const defaults = JSON.parse(clean);
+    caches.forEach((cache,i)=>{
+      for (const k of Object.keys(cache)) delete cache[k];
+      Object.assign(cache,defaults[i]);
+    });
+    resetClaims();
+    for (const task of tasks) task.next = 0;
+    ownRoleId = drawLastInfoReq = drawCooldownUntil = 0;
+    drawPools.length = 0;
+    drawPending = null;
+    scienceGroups.clear();
+    sources.clear();
+    state.useGems = $('useGems').checked = false;
+  }
+  const tasks = [
+    ['autoDraw',autoDrawTick,()=>drawCooldownUntil],
+    ['autoClaim',autoClaimTick,()=>claim.next],
+    ['autoSkills',()=>cardTick('skill'),()=>levels.skill.next],
+    ['autoPets',()=>cardTick('pet'),()=>levels.pet.next],
+    ['autoLamp',lampTick,()=>levels.lamp.next],
+    ['autoMount',()=>expTick('mount'),()=>levels.mount.next],
+    ['autoArtifact',()=>expTick('artifact'),()=>levels.artifact.next],
+    ['autoTitle',titleTick,()=>levels.title.next],
+    ['autoEnhance',autoEnhanceTick,()=>coll.lastEnhanceAt+280],
+    ['autoMine',autoMineTick,()=>mine.cooldownUntil],
+    ['autoScience',autoScienceTick,()=>sci.cooldownUntil],
+    ['autoFarm',autoFarmTick,()=>farm.cooldownUntil],
+    ['autoDungeon',autoDungeonTick,()=>dung.cooldownUntil],
+    ['autoFateTower',autoFateTowerTick,()=>tower.cooldownUntil],
+    ['autoRelic',autoRelicTick,()=>relic.cooldownUntil],
+    ['autoFurnace',autoFurnaceTick,()=>furn.cooldownUntil],
+    ['autoPath',autoPathTick,()=>path.cooldownUntil],
+    ['autoPray',autoPrayTick,()=>pray.cooldownUntil],
+    ['autoFate',autoFateTick,()=>fate.cooldownUntil],
+    ['autoEquip',autoEquipTick,()=>equip.cooldownUntil]
+  ];
+  let active = [], taskTimer, pollTimer;
+  function tick() {
+    taskTimer = null;
+    if (disposed || state.paused || !active.length || !canSend() || netBound !== window.netManager) return;
+    const now = Date.now();
+    let next = Infinity;
+    for (const task of active) {
+      const [key,fn,due] = task;
+      if (now >= (task.next || 0)) {
+        try { fn(); } catch (e) { report(key,e); }
+        const deadline = due();
+        task.next = deadline > now ? deadline : now + 120;
+      }
+      next = Math.min(next,task.next);
+    }
+    feedback();
+    taskTimer = setTimeout(tick,Math.max(16,next-Date.now()));
+  }
+  function schedule() {
+    clearTimeout(taskTimer);
+    active = tasks.filter(([key])=>enabled(key) || (key === 'autoScience' && state.autoSciSpeed));
+    if (!state.paused && active.length && online) taskTimer = setTimeout(tick,0);
+  }
+  function status() {
+    feedback();
+    text($('connection'),picking ? 'Chọn vị trí' : !online ? 'Chờ game' : state.paused ? 'Đã dừng' : `${active.length} tác vụ`);
+    $('connection').classList.toggle('online',online && !state.paused);
+    text($('pause'),state.paused ? 'Tiếp tục' : 'Tạm dừng');
+    $('farmOptions').hidden = !state.autoFarm;
+    $('gems').hidden = !state.autoSciSpeed;
+    $('fateDType').disabled = !state.fateDismantle;
+    for (const b of all('[data-profile]')) b.setAttribute('aria-pressed',String(b.dataset.profile===state.profile));
+  }
+  function poll() {
+    if (disposed) return;
+    try {
+      const changed = netBound && netBound !== window.netManager;
+      if (changed || (online && !canSend())) { unbindNet(); resetData(); }
+      const connected = bindNet() && canSend();
+      if (online !== connected || changed || (connected && !state.paused && active.length && !taskTimer)) {
+        online = connected;
+        schedule();
+        status();
+      }
+    } catch (e) { report('Kết nối',e); }
+    try { battleStatus(); } catch (e) { report('Chỉ số',e); }
+    try { visuals(); } catch (e) { report('Đồ họa',e); }
+    try { refreshLists(); } catch (e) { report('Danh sách',e); }
+    pollTimer = setTimeout(poll,document.hidden ? 1000 : !netBound ? (performance.now() < 30000 ? 160 : 1000) : state.dimBattle ? 350 : 900);
+  }
+  on(document,'visibilitychange',()=>{ clearTimeout(pollTimer); poll(); if (document.hidden) flush(); });
+  for (const input of all('input[id],select,textarea')) {
+    const key = input.id;
+    if (!(key in state)) continue;
+    if (input.type === 'checkbox') input.checked = enabled(key);
+    else input.value = state[key];
+    if (key === 'codesText') continue;
+    on(input,'change',()=>{
+      if (input.type === 'checkbox') state[key] = input.checked;
+      else if (input.type === 'number') {
+        state[key] = number(input.value,state[key],+input.min,+input.max);
+        input.value = state[key];
+      } else state[key] = key === 'fateMode' ? input.value : +input.value;
+      if (key === 'autoSciSpeed' && !state.autoSciSpeed) state.useGems = $('useGems').checked = false;
+      if (key === 'autoFate' || key === 'fateDismantle' || key === 'fateDType') fate.autoSig = '';
+      if (key === 'apiMode') syncCode();
+      if (flags.includes(key)) {
+        if (key === 'autoClaim') resetClaims();
+        if (key === 'autoEquip') { equip.lastReq = 0; equip.cond = null; equip.sorted = null; equip.tabReady = false; equip.loaded = false; }
+        if (upgrades.includes(key)) updateMaster();
+        const task = tasks.find(([id])=>id===(key==='autoSciSpeed'?'autoScience':key.startsWith('autoDraw')?'autoDraw':key));
+        task.next = 0;
+        schedule();
+      }
+      if (key === 'dimBattle' || key === 'lessFx') visuals();
+      status();
+      save();
+    });
+  }
+  for (const b of all('[data-profile]')) on(b,'click',()=>{
+    state.profile = b.dataset.profile;
+    state.dimBattle = $('dimBattle').checked = state.profile === 'minimum';
+    state.lessFx = $('lessFx').checked = state.profile !== 'original';
+    visuals();
+    status();
+    save();
+  });
+  on($('pause'),'click',()=>{
+    state.paused = !state.paused;
+    if (state.paused) { stop(); clearDelayed(); } else { claim.next = 0; for (const task of tasks) task.next = 0; }
+    message(state.paused ? 'Đã tạm dừng' : 'Sẵn sàng');
+    schedule();
+    status();
+    save();
+  });
+  function destroy() {
+    if (disposed) return;
+    disposed = true;
+    stop();
+    clearDelayed();
+    clearTimeout(pollTimer);
+    clearTimeout(taskTimer);
+    flush();
+    life.abort();
+    observer.disconnect();
+    unbindNet();
+    for (const key of overrides.keys()) release(key);
+    setBackdrop(false);
+    root.remove();
+    delete window[KEY];
+  }
+  on($('close'),'click',destroy);
+  window[KEY] = { destroy };
+  updateMaster();
+  syncCode();
+  schedule();
+  status();
+  poll();
+})();
