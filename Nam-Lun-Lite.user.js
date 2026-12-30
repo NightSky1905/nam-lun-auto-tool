@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nấm Lùn · Lite
 // @namespace    mush.redeem.lite
-// @version      2.5.0
+// @version      2.6.0
 // @description  Tự động hóa, tốc độ trận, chỉ số chiến đấu và đồ họa nhẹ cho Nấm Lùn.
 // @updateURL    https://raw.githubusercontent.com/NightSky1905/nam-lun-auto-tool/main/Nam-Lun-Lite.user.js
 // @downloadURL  https://raw.githubusercontent.com/NightSky1905/nam-lun-auto-tool/main/Nam-Lun-Lite.user.js
@@ -48,7 +48,7 @@
     ['Nâng cấp', [['autoSkills','Kỹ năng'],['autoPets','Thú cưng'],['autoLamp','Đèn thần'],['autoMount','Thú cưỡi'],['autoArtifact','Thần khí'],['autoTitle','Danh hiệu'],['autoEnhance','Thư viện'],['autoRelic','Di vật'],['autoScience','Nghiên cứu'],['autoFurnace','Lò ma pháp']]],
     ['Tiện ích', [['autoSciSpeed','Tăng tốc nghiên cứu'],['autoDrawSkill','Triệu hồi kỹ năng'],['autoDrawPet','Triệu hồi thú cưng'],['autoPath','Con đường'],['autoPray','Cầu nguyện']]]
   ];
-  const fateGroup = [['autoFate','Triệu hồi Võ Hồn'],['autoFateTower','Leo tháp']];
+  const fateGroup = [['autoFate','Triệu hồi Võ Hồn'],['autoFateTower','Leo tháp'],['autoFateLevel','Nâng cấp Võ Hồn đang trang bị'],['autoFateFusion','Tự chế Võ Hồn hồng']];
   const flags = [...groups.flatMap(g => g[1]), ...fateGroup].map(row => row[0]);
   const state = {
     codesText: String(saved.codesText ?? old.codesText ?? DEFAULT_CODES),
@@ -544,6 +544,16 @@ main{touch-action:pan-y}
   let onFatePrayInfoS2C = null;
   let onFatePrayS2C = null;
   let onFateAutoS2C = null;
+  let onFateInfoS2C = null;
+  let onFateUpdateS2C = null;
+  let onFatePosUpdateS2C = null;
+  let onFateInlayS2C = null;
+  let onFateLevelUpS2C = null;
+  let onFateFusionS2C = null;
+  let onFateFusionInfoS2C = null;
+  let onFateFusionChooseS2C = null;
+  let onFateLockS2C = null;
+  let onFateResetS2C = null;
   let onEquipInfoS2C = null;
   let onEquipChangeS2C = null;
   let onEquipTabInfoS2C = null;
@@ -587,8 +597,8 @@ main{touch-action:pan-y}
   const path = { usePlan: 1, plans: {}, unlock: {}, pending: null, cooldownUntil: 0, lastReq: 0 };
   // Cầu nguyện / Tượng (home.home_farm_statue_*)
   const pray = { info: null, pending: null, lastReq: 0, cooldownUntil: 0 };
-  // Võ Hồn (fate.*): cầu nguyện + phân tách
-  const fate = { prayPoint: 0, isAuto: 0, dimType: 1, known: false, pending: null, lastReq: 0, cooldownUntil: 0, autoSig: '' };
+  // Võ Hồn (fate.*): cầu nguyện + phân tách + nâng cấp/chế
+  const fate = { prayPoint: 0, isAuto: 0, dimType: 1, known: false, pending: null, lastReq: 0, cooldownUntil: 0, autoSig: '', items: {}, pos: {}, infoLoaded: false, infoReq: 0, levelPending: null, levelCooldown: 0, levelBlocked: {}, fusionPending: null, fusionCooldown: 0, fusionBlocked: {}, fusionChoice: null };
   // Tự mặc đồ (equip.*)
   const equip = { items: {}, tab: 1, pending: null, lastReq: 0, cooldownUntil: 0, blk: {}, cond: null, condAt: 0, lamp: { lastOpenAt: 0, lastTry: 0, tries: 0 } };
   const PATH_REFRESH_GOODS = 1324, PATH_REFRESH_COST = 10, PATH_LOCK_GOODS = 1325, PATH_LOCK_COST = 20;
@@ -1059,6 +1069,104 @@ main{touch-action:pan-y}
     onFatePrayInfoS2C = (msg) => { try { applyFateLottery(msg); } catch {} };
     onFatePrayS2C = (msg) => { try { applyFateLottery(msg); if (fate.pending?.type === 'pray') { closeResult('FateWishGetView','autoFate'); fate.pending = null; fate.cooldownUntil = Date.now() + 350; } } catch {} };
     onFateAutoS2C = (msg) => { try { applyFateLottery(msg); if (fate.pending?.type === 'auto') { fate.pending = null; fate.autoSig = ''; fate.cooldownUntil = Date.now() + 400; } } catch {} };
+
+    // ----- Võ Hồn: danh sách, vị trí, nâng cấp, chế -----
+    const fateLvCfg = (cfgId, lv) => {
+      try { return window.configFate_level?.getDataByKeys?.('fate_id', Number(cfgId), 'level', Number(lv)); } catch { return null; }
+    };
+    const setFateItem = (row) => {
+      if (!row || row.id == null) return;
+      const prev = fate.items[row.id] || {};
+      const cfgId = Number(row.cfg_id ?? prev.cfg_id) || 0;
+      const lv = row.lv != null ? Number(row.lv) || 0 : (prev.lv || 1);
+      let cfg = null;
+      try { cfg = window.configFate?.getDataByKey?.(cfgId) || null; } catch {}
+      fate.items[row.id] = {
+        id: row.id,
+        cfg_id: cfgId,
+        lv,
+        cfg,
+        lv_cfg: fateLvCfg(cfgId, lv),
+        skill: row.skill !== undefined ? row.skill : (prev.skill ?? null),
+        is_red: row.is_red != null ? (Number(row.is_red) ? 1 : 0) : (prev.is_red || 0),
+        is_lock: row.is_lock != null ? (Number(row.is_lock) ? 1 : 0) : (prev.is_lock || 0)
+      };
+    };
+    const applyFateList = (rows, full) => {
+      if (!Array.isArray(rows)) return;
+      if (full) fate.items = {};
+      for (const row of rows) setFateItem(row);
+      fate.infoLoaded = true;
+    };
+    const applyFatePos = (rows) => {
+      if (!Array.isArray(rows)) return;
+      const pos = {};
+      for (const row of rows) if (row && row.pos_id != null) pos[row.pos_id] = { pos_id: row.pos_id, state: Number(row.state) || 0, id: Number(row.id) || 0 };
+      fate.pos = pos;
+    };
+    onFateInfoS2C = (msg) => {
+      try {
+        if (!msg) return;
+        applyFatePos(msg.fate_pos_list);
+        applyFateList(msg.fate_list, true);
+      } catch {}
+    };
+    onFateUpdateS2C = (msg) => {
+      try {
+        if (!msg) return;
+        if (Number(msg.type) === 1) {
+          for (const row of (msg.fate_list || [])) {
+            const id = row && typeof row === 'object' ? row.id : row;
+            if (id != null) delete fate.items[id];
+          }
+        } else applyFateList(msg.fate_list, false);
+      } catch {}
+    };
+    onFatePosUpdateS2C = (msg) => { try { if (msg) applyFatePos(msg.fate_pos_list); } catch {} };
+    onFateInlayS2C = (msg) => {
+      try {
+        const p = msg && msg.fate_pos;
+        if (p && p.pos_id != null) fate.pos[p.pos_id] = { pos_id: p.pos_id, state: Number(p.state) || 0, id: Number(p.id) || 0 };
+      } catch {}
+    };
+    onFateLevelUpS2C = (msg) => {
+      try {
+        if (msg && msg.fate) setFateItem(msg.fate);
+        if (fate.levelPending) { fate.levelPending = null; fate.levelCooldown = Date.now() + 180; }
+      } catch {}
+    };
+    onFateFusionS2C = (msg) => {
+      try {
+        if (!msg) return;
+        if (msg.new_fate) setFateItem(msg.new_fate);
+        for (const id of (msg.id_list || [])) delete fate.items[id];
+        fate.fusionPending = null; fate.fusionChoice = null;
+        fate.fusionCooldown = Date.now() + 350;
+        closeResult('FateMergeGetView','autoFateFusion');
+      } catch {}
+    };
+    onFateFusionInfoS2C = (msg) => {
+      try {
+        if (!msg) return;
+        for (const id of (msg.id_list || [])) delete fate.items[id];
+        if (Number(msg.type) === 1 && msg.old_fate && msg.new_fate) {
+          fate.fusionChoice = { old_fate: msg.old_fate, new_fate: msg.new_fate };
+        } else if (msg.new_fate) {
+          setFateItem(msg.new_fate);
+        }
+      } catch {}
+    };
+    onFateFusionChooseS2C = (msg) => {
+      try {
+        if (msg && msg.new_fate) setFateItem(msg.new_fate);
+        for (const id of (msg.id_list || [])) delete fate.items[id];
+        fate.fusionChoice = null; fate.fusionPending = null;
+        fate.fusionCooldown = Date.now() + 350;
+        closeResult('FateMergeGetView','autoFateFusion');
+      } catch {}
+    };
+    onFateLockS2C = (msg) => { try { if (msg && msg.fate) setFateItem(msg.fate); } catch {} };
+    onFateResetS2C = (msg) => { try { if (msg && msg.fate) setFateItem(msg.fate); } catch {} };
     // ----- Tự mặc đồ (equip) -----
     const setEquipItem = (e) => {
       equip.sorted = null;
@@ -1152,6 +1260,16 @@ main{touch-action:pan-y}
       listen('fate.fate_pray_info_s2c', onFatePrayInfoS2C);
       listen('fate.fate_pray_s2c', onFatePrayS2C);
       listen('fate.fate_pray_set_auto_s2c', onFateAutoS2C);
+      listen('fate.fate_info_s2c', onFateInfoS2C);
+      listen('fate.fate_update_s2c', onFateUpdateS2C);
+      listen('fate.fate_pos_update_s2c', onFatePosUpdateS2C);
+      listen('fate.fate_inlay_s2c', onFateInlayS2C);
+      listen('fate.fate_level_up_s2c', onFateLevelUpS2C);
+      listen('fate.fate_fusion_s2c', onFateFusionS2C);
+      listen('fate.fate_fusion_info_s2c', onFateFusionInfoS2C);
+      listen('fate.fate_fusion_choose_s2c', onFateFusionChooseS2C);
+      listen('fate.fate_lock_s2c', onFateLockS2C);
+      listen('fate.fate_reset_s2c', onFateResetS2C);
       listen('equip.equip_info_s2c', onEquipInfoS2C);
       listen('equip.equip_change_s2c', onEquipChangeS2C);
       listen('equip.equip_tab_info_s2c', onEquipTabInfoS2C);
@@ -2335,6 +2453,127 @@ main{touch-action:pan-y}
   };
 
   // ============================================================
+  // VÕ HỒN: nâng cấp Võ Hồn đang trang bị + tự chế Võ Hồn hồng
+  // ============================================================
+  const fateSkillQuality = (skill) => {
+    try {
+      if (!skill) return 0;
+      if (skill.skill_id == null) return Number(skill.quality) || 0;
+      const cfg = window.configSkill?.getDataByKey?.(skill.skill_id);
+      return Number(cfg?.quality) || Number(skill.quality) || 0;
+    } catch { return 0; }
+  };
+  const fateRequestInfo = (now, force = false) => {
+    if (!force && now - (fate.infoReq || 0) < (fate.infoLoaded ? 12000 : 4000)) return;
+    fate.infoReq = now;
+    try { window.netManager.send('fate.fate_info_c2s', {}); } catch {}
+  };
+  const autoFateLevelTick = () => {
+    if (!state.autoFateLevel || !canSend()) return;
+    const nm = window.netManager, now = Date.now();
+    if (now < (fate.levelCooldown || 0)) return;
+    if (fate.levelPending) {
+      if (now - fate.levelPending.at > 4000) {
+        fate.levelBlocked[fate.levelPending.id] = now + 30000;
+        fate.levelPending = null;
+      } else return;
+    }
+    fateRequestInfo(now);
+    if (now - bag.lastReq > 4000) requestBag();
+    if (!fate.infoLoaded) return;
+    const equipped = [];
+    for (const p of Object.values(fate.pos || {})) {
+      const id = Number(p?.id) || 0;
+      if (id > 0 && fate.items[id]) equipped.push(fate.items[id]);
+    }
+    if (!equipped.length) { fate.levelCooldown = now + 500; return; }
+    equipped.sort((a, b) => (Number(a.lv) || 0) - (Number(b.lv) || 0) || Number(a.id) - Number(b.id));
+    for (const it of equipped) {
+      if ((fate.levelBlocked[it.id] || 0) > now) continue;
+      const lv = Number(it.lv) || 1;
+      const curCfg = it.lv_cfg || (() => { try { return window.configFate_level?.getDataByKeys?.('fate_id', it.cfg_id, 'level', lv); } catch { return null; } })();
+      let nextCfg = null;
+      try { nextCfg = window.configFate_level?.getDataByKeys?.('fate_id', it.cfg_id, 'level', lv + 1); } catch {}
+      if (!curCfg || !nextCfg) continue;
+      const cost = curCfg.expend && curCfg.expend[0];
+      if (!Array.isArray(cost) || cost.length < 2) continue;
+      const gid = Number(cost[0]), need = Number(cost[1]) || 0;
+      if (getCount(gid) < need) continue;
+      fate.levelPending = { id: it.id, lv, at: now };
+      fate.levelCooldown = now + 280;
+      try { nm.send('fate.fate_level_up_c2s', { id: it.id }); }
+      catch { fate.levelPending = null; }
+      return;
+    }
+    fate.levelCooldown = now + 500;
+  };
+  const autoFateFusionTick = () => {
+    if (!state.autoFateFusion || !canSend()) return;
+    const nm = window.netManager, now = Date.now();
+    // Chọn đặc kỹ tốt hơn khi ghép 2 Võ Hồn đã có đặc kỹ
+    if (fate.fusionChoice) {
+      const c = fate.fusionChoice;
+      fate.fusionChoice = null;
+      const oldQ = fateSkillQuality(c.old_fate?.skill);
+      const newQ = fateSkillQuality(c.new_fate?.skill);
+      const choose = newQ > oldQ ? 0 : 1;
+      fate.fusionPending = { at: now, choice: true };
+      fate.fusionCooldown = now + 500;
+      closeResult('FateMergeChooseView','autoFateFusion');
+      try { nm.send('fate.fate_fusion_choose_c2s', { choose }); }
+      catch { fate.fusionPending = null; }
+      return;
+    }
+    if (now < (fate.fusionCooldown || 0)) return;
+    if (fate.fusionPending) {
+      if (now - fate.fusionPending.at > 5000) {
+        fate.fusionPending = null;
+        fate.fusionCooldown = now + 1000;
+      } else return;
+    }
+    fateRequestInfo(now);
+    if (now - bag.lastReq > 4000) requestBag();
+    if (!fate.infoLoaded) return;
+    const table = window.configFate_fusion;
+    if (!table || typeof table.getDatas !== 'function') return;
+    const equippedIds = new Set();
+    for (const p of Object.values(fate.pos || {})) { const id = Number(p?.id) || 0; if (id > 0) equippedIds.add(id); }
+    const byCfg = new Map();
+    for (const it of Object.values(fate.items)) {
+      if (!it || it.is_lock || equippedIds.has(Number(it.id))) continue;
+      if ((fate.fusionBlocked[it.id] || 0) > now) continue;
+      const cfgId = Number(it.cfg_id) || 0;
+      if (!byCfg.has(cfgId)) byCfg.set(cfgId, []);
+      byCfg.get(cfgId).push(it);
+    }
+    for (const arr of byCfg.values()) arr.sort((a, b) => (Number(a.lv) || 0) - (Number(b.lv) || 0) || Number(a.id) - Number(b.id));
+    let pick = null;
+    for (const recipe of table.getDatas()) {
+      if (!recipe || !Array.isArray(recipe.material_fate_id)) continue;
+      for (const pair of recipe.material_fate_id) {
+        if (!Array.isArray(pair) || pair.length < 2) continue;
+        const a = Number(pair[0]), b = Number(pair[1]);
+        const la = byCfg.get(a), lb = byCfg.get(b);
+        if (!la?.length || !lb?.length) continue;
+        if (a === b) {
+          if (la.length < 2) continue;
+          pick = { recipeId: recipe.id, a: la[0], b: la[1] };
+          break;
+        }
+        pick = { recipeId: recipe.id, a: la[0], b: lb[0] };
+        break;
+      }
+      if (pick) break;
+    }
+    if (!pick) { fate.fusionCooldown = now + 700; return; }
+    const ids = [pick.a.id, pick.b.id];
+    fate.fusionPending = { at: now, ids, recipe: pick.recipeId };
+    fate.fusionCooldown = now + 600;
+    try { nm.send('fate.fate_fusion_c2s', { target_id: pick.recipeId, id_list: ids }); }
+    catch { fate.fusionPending = null; }
+  };
+
+  // ============================================================
   // AUTO EQUIP: theo bảng "Tự động thắp đèn" (localStorage autoOpenCondition_<roleId>)
   // ============================================================
   function gearFilter(now) {
@@ -2928,6 +3167,8 @@ main{touch-action:pan-y}
     ['autoPath',autoPathTick,()=>path.cooldownUntil],
     ['autoPray',autoPrayTick,()=>pray.cooldownUntil],
     ['autoFate',autoFateTick,()=>fate.cooldownUntil],
+    ['autoFateLevel',autoFateLevelTick,()=>fate.levelCooldown],
+    ['autoFateFusion',autoFateFusionTick,()=>fate.fusionCooldown],
     ['autoEquip',autoEquipTick,()=>equip.cooldownUntil]
   ];
   let active = [], taskTimer, pollTimer;
@@ -3001,6 +3242,7 @@ main{touch-action:pan-y}
       } else state[key] = key === 'fateMode' ? input.value : +input.value;
       if (key === 'autoSciSpeed' && !state.autoSciSpeed) state.useGems = $('useGems').checked = false;
       if (key === 'autoFate' || key === 'fateDismantle' || key === 'fateDType') fate.autoSig = '';
+      if (key === 'autoFateLevel' || key === 'autoFateFusion') { fate.infoReq = 0; fate.levelPending = null; fate.fusionPending = null; fate.fusionChoice = null; }
       if (key === 'apiMode') syncCode();
       if (flags.includes(key)) {
         if (key === 'autoClaim') resetClaims();
