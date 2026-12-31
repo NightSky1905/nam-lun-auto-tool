@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nấm Lùn · Lite
 // @namespace    mush.redeem.lite
-// @version      2.13.0
+// @version      2.14.0
 // @description  Tự động hóa, tốc độ trận, chỉ số chiến đấu và đồ họa nhẹ cho Nấm Lùn.
 // @updateURL    https://raw.githubusercontent.com/NightSky1905/nam-lun-auto-tool/main/Nam-Lun-Lite.user.js
 // @downloadURL  https://raw.githubusercontent.com/NightSky1905/nam-lun-auto-tool/main/Nam-Lun-Lite.user.js
@@ -45,8 +45,8 @@
   };
   const groups = [
     ['Hằng ngày', [['autoClaim','Nhận tất cả'],['autoEquip','Tự mặc đồ'],['autoMine','Đào mỏ'],['autoFarm','Trồng trọt'],['autoDungeon','Phó bản']]],
-    ['Nâng cấp', [['autoSkills','Kỹ năng'],['autoPets','Thú cưng'],['autoPetTalent','Thiên phú đồng hành'],['autoLamp','Đèn thần'],['autoMount','Thú cưỡi'],['autoMountTalent','Talent thú cưỡi'],['autoArtifact','Thần khí'],['autoTitle','Danh hiệu'],['autoEnhance','Thư viện'],['autoRelic','Di vật'],['autoScience','Nghiên cứu'],['autoFurnace','Lò ma pháp'],['autoStarTower','Tháp Sao'],['autoBadge','Huy hiệu'],['autoGuardian','Thủ hộ linh']]],
-    ['Tiện ích', [['autoSciSpeed','Tăng tốc nghiên cứu'],['autoDrawSkill','Triệu hồi kỹ năng'],['autoDrawPet','Triệu hồi thú cưng'],['autoPath','Con đường'],['autoPray','Cầu nguyện']]]
+    ['Nâng cấp', [['autoSkills','Kỹ năng'],['autoPets','Thú cưng'],['autoPetTalent','Thiên phú đồng hành'],['autoLamp','Đèn thần'],['autoMount','Thú cưỡi'],['autoMountTalent','Talent thú cưỡi'],['autoArtifact','Thần khí'],['autoTitle','Danh hiệu'],['autoEnhance','Thư viện'],['autoRelic','Di vật'],['autoScience','Nghiên cứu'],['autoFurnace','Lò ma pháp'],['autoStarTower','Tháp Sao'],['autoBadge','Huy hiệu'],['autoGuardian','Thủ hộ linh'],['autoWing','Đeo lưng']]],
+    ['Tiện ích', [['autoSciSpeed','Tăng tốc nghiên cứu'],['autoDrawSkill','Triệu hồi kỹ năng'],['autoDrawPet','Triệu hồi thú cưng'],['autoPath','Con đường'],['autoPray','Cầu nguyện'],['autoFlyNurture','Bồi dưỡng thú bay']]]
   ];
   const fateGroup = [['autoFate','Triệu hồi Võ Hồn'],['autoFateTower','Leo tháp'],['autoFateLevel','Nâng cấp Võ Hồn đang trang bị'],['autoFateFusion','Tự chế Võ Hồn hồng']];
   const flags = [...groups.flatMap(g => g[1]), ...fateGroup].map(row => row[0]);
@@ -61,7 +61,7 @@
     dungeonType: number(saved.dungeonType, 0, 0, 9999),
     fateMode: ['1','10'].includes(saved.fateMode) ? saved.fateMode : 'auto',
     fateDType: number(saved.fateDType, 1, 1, 3), fateDismantle: saved.fateDismantle === true,
-    pathKeep: list('pathKeep'), pathQuality: number(saved.pathQuality, 6, 1, 6), prayKeep: list('prayKeep'),
+    pathKeep: list('pathKeep'), pathQuality: number(saved.pathQuality, 6, 1, 6), prayKeep: list('prayKeep'), flyBuffKeep: list('flyBuffKeep'),
     fateKeep: (() => { const a = saved.fateKeep ?? old.fateKeep; return Array.isArray(a) ? [...new Set(a.map(String).filter(Boolean))] : []; })(),
     profile: ['lite','original'].includes(saved.profile) ? saved.profile : 'minimum',
     dimBattle: saved.dimBattle !== false, lessFx: saved.lessFx !== false,
@@ -71,7 +71,7 @@
     paused: saved.paused === true, minimized: saved.minimized === true,
     useGems: false
   };
-  const upgrades = ['autoSkills','autoPets','autoPetTalent','autoLamp','autoEnhance','autoScience','autoRelic','autoFurnace','autoMount','autoMountTalent','autoArtifact','autoTitle','autoStarTower','autoBadge','autoGuardian'];
+  const upgrades = ['autoSkills','autoPets','autoPetTalent','autoLamp','autoEnhance','autoScience','autoRelic','autoFurnace','autoMount','autoMountTalent','autoArtifact','autoTitle','autoStarTower','autoBadge','autoGuardian','autoWing'];
   for (const key of flags) state[key] = saved[key] === true;
   const previous = saved;
   for (const [key,pool] of [['autoDrawSkill','1'],['autoDrawPet','2']]) {
@@ -215,7 +215,7 @@ main{touch-action:pan-y}
             </div>
             ${groups.map(([name,items])=>`<h2>${name}</h2><div class="grid">${items.map(toggle).join('')}</div>`).join('')}
             <div class="feedback" role="status">
-              <p id="claimInfo" hidden></p><p id="equipInfo" hidden></p><p id="upgradeInfo" hidden></p><p id="dungeonInfo" hidden></p><p id="guardianInfo" hidden></p>
+              <p id="claimInfo" hidden></p><p id="equipInfo" hidden></p><p id="upgradeInfo" hidden></p><p id="dungeonInfo" hidden></p><p id="guardianInfo" hidden></p><p id="wingInfo" hidden></p><p id="flyInfo" hidden></p>
             </div>
             <div id="farmOptions">${row('farmSeed','Hạt giống',[[0,'Tự chọn'],...[101,102,103,105,106,107].map(id=>[id,'Hạt '+id])])}</div>
             <div id="dungeonOptions">${row('dungeonType','Phó bản',[[0,'Tất cả'],[2,'Tập Kích Kẻ Trộm Đèn Thần'],[3,'Khiêu Chiến Hang Rồng Băng'],[9,'Tháp Thời Gian Hỗn Loạn'],[22,'Khám Phá Thần Điện Hỏa Diệm'],[57,'Đánh Dẹp U Linh Giả Tưởng']])}</div>
@@ -230,6 +230,10 @@ main{touch-action:pan-y}
             </div>
             <p id="keepNote" role="status">Chỉ thêm thuộc tính có trong dữ liệu game. Các lựa chọn cũ vẫn được giữ.</p>
             <p>Chọn thuộc tính muốn giữ, rồi bật Con đường hoặc Cầu nguyện ở mục Tự động. Quay lại sẽ tốn nguyên liệu và có thể đổi các dòng chưa khóa.</p>
+            <h2>Buff thú cưng bay <span id="flyBuffKeepCount"></span></h2>
+            <p>Chọn buff muốn tìm. Tự bồi dưỡng sẽ ưu tiên ghép cặp thú có buff này và dừng khi nở ra thú mang buff.</p>
+            <input type="search" id="flyBuffKeepQuery" aria-label="Tìm buff thú bay" placeholder="Tìm buff thú bay…">
+            <div class="buffs" id="flyBuffKeep">Đang chờ dữ liệu game…</div>
             <h2>Chế Võ Hồn <span id="fateKeepCount"></span></h2>
             <p>Chọn buff Võ Hồn muốn giữ khi chế. Khi ghép ra buff mới, script ưu tiên giữ buff có trong danh sách; cùng danh sách thì chọn phẩm chất cao hơn.</p>
             <input type="search" id="fateKeepQuery" aria-label="Tìm buff Võ Hồn" placeholder="Tìm buff Võ Hồn…">
@@ -630,6 +634,16 @@ main{touch-action:pan-y}
   const dung = { list: {}, solo: {}, pending: null, blocked: {}, lastReq: 0, cooldownUntil: 0, lastEnterAt: 0, enterBlocked: {}, claimUntil: 0, soloReq: 0, status: '', ok: 0, fail: 0 };
   // Thủ Hộ Linh (angel.*): nâng sao tối đa cho các thẻ đang trang bị
   const guard = { cards: {}, byId: {}, equipped: [], formsLoaded: false, listReq: 0, formReq: 0, pending: null, cooldownUntil: 0, blocked: {}, ok: 0, status: '' };
+  // Đeo lưng (wing.*): lông vũ, da, thiên phú, bộ sưu tập
+  const wing = { loaded: false, feathers: {}, skins: {}, collections: {}, tabs: {}, curTab: 1, use: 0, lastReq: 0, pending: null, cooldownUntil: 0, blocked: {}, ok: 0, status: '' };
+  let wingGlobal = null, wingGlobalTried = false, wingTalentTable = null, wingTalentIndex = null;
+  // Thú cưng bay (fly.*): căn cứ bồi dưỡng, trứng, thú
+  const fly = {
+    pets: {}, eggs: {}, homes: {}, use: {}, usePet: {},
+    loaded: { base: false, pet: false, egg: false, use: false },
+    lastReq: { base: 0, pet: 0, egg: 0, use: 0 },
+    pending: null, cooldownUntil: 0, status: '', done: false, found: null, hatchPending: [], hatchAt: 0, reqPetAt: 0, ok: 0
+  };
   const FATE_TOWER_TYPE = 11;
   const tower = { pending: null, blockedUntil: 0, cooldownUntil: 0, lastReq: 0, lastEnterAt: 0 };
   const MINE_TOOLS = [
@@ -1409,6 +1423,152 @@ main{touch-action:pan-y}
           }
         } catch {}
       });
+      // Đeo lưng (wing.*)
+      listen('wing.wing_info_s2c', msg => {
+        try {
+          if (!msg) return;
+          wing.use = Number(msg.use) || 0;
+          wing.feathers = {};
+          for (const row of (msg.feather_list || [])) if (row && row.cfg_id != null) wing.feathers[Number(row.cfg_id)] = { cfg_id: Number(row.cfg_id), level: Number(row.level) || 0, exp: Number(row.exp) || 0 };
+          wing.curTab = Number(msg.tab) || 1;
+          wing.tabs = {};
+          for (const t of (msg.tab_list || [])) {
+            if (!t || t.tab == null) continue;
+            const dict = {};
+            for (const grp of (t.talent_type_list || [])) for (const item of (grp?.talent_list || [])) if (item && item.k != null) dict[Number(item.k)] = Number(item.v) || 0;
+            wing.tabs[Number(t.tab)] = { tab: Number(t.tab), name: t.name || '', count: Number(t.count) || 0, talents: dict };
+          }
+          wing.skins = {};
+          for (const row of (msg.skin_list || [])) if (row && row.k != null) wing.skins[Number(row.k)] = Number(row.v) || 0;
+          wing.collections = {};
+          for (const id of (msg.collection_list || [])) wing.collections[Number(id)] = true;
+          wing.loaded = true;
+          wing.pending = null;
+        } catch {}
+      });
+      listen('wing.wing_feather_level_up_s2c', msg => {
+        try {
+          const f = msg?.feather;
+          const p = wing.pending;
+          if (f && f.cfg_id != null) {
+            wing.feathers[Number(f.cfg_id)] = { cfg_id: Number(f.cfg_id), level: Number(f.level) || 0, exp: Number(f.exp) || 0 };
+            wing.ok++; wing.cooldownUntil = Date.now() + 160;
+          } else if (p && p.type === 'feather') {
+            wing.blocked['f' + p.id] = Date.now() + 15000; wing.cooldownUntil = Date.now() + 600;
+          }
+          wing.pending = null;
+        } catch {}
+      });
+      listen('wing.wing_skin_level_up_s2c', msg => {
+        try {
+          const s = msg?.skin, p = wing.pending;
+          if (s && s.k != null) {
+            wing.skins[Number(s.k)] = Number(s.v) || 0;
+            wing.ok++; wing.cooldownUntil = Date.now() + 160;
+          } else if (p && p.type === 'skin') {
+            wing.blocked['s' + p.id] = Date.now() + 15000; wing.cooldownUntil = Date.now() + 600;
+          }
+          wing.pending = null;
+        } catch {}
+      });
+      listen('wing.wing_collection_active_s2c', msg => {
+        try { if (msg?.cfg_id != null) wing.collections[Number(msg.cfg_id)] = true; wing.ok++; wing.pending = null; wing.cooldownUntil = Date.now() + 200; } catch {}
+      });
+      listen('wing.wing_talent_lev_up_s2c', msg => {
+        try {
+          const p = wing.pending;
+          if (msg && msg.tab != null && msg.talent && msg.talent.k != null) {
+            const tab = Number(msg.tab) || wing.curTab;
+            if (!wing.tabs[tab]) wing.tabs[tab] = { tab, name: '', count: 0, talents: {} };
+            if (msg.count != null) wing.tabs[tab].count = Number(msg.count) || 0;
+            wing.tabs[tab].talents[Number(msg.talent.k)] = Number(msg.talent.v) || 0;
+            wing.ok++; wing.cooldownUntil = Date.now() + 140;
+          } else if (p && p.type === 'talent') {
+            wing.blocked['t' + p.id] = Date.now() + 15000; wing.cooldownUntil = Date.now() + 600;
+          }
+          wing.pending = null;
+        } catch {}
+      });
+      listen('wing.wing_talent_one_click_lev_up_s2c', msg => {
+        try {
+          const tab = Number(msg?.tab) || wing.curTab;
+          if (!wing.tabs[tab]) wing.tabs[tab] = { tab, name: '', count: 0, talents: {} };
+          if (msg?.count != null) wing.tabs[tab].count = Number(msg.count) || 0;
+          for (const t of (msg?.talent || [])) if (t && t.k != null) wing.tabs[tab].talents[Number(t.k)] = Number(t.v) || 0;
+          wing.ok++; wing.pending = null; wing.cooldownUntil = Date.now() + 140;
+        } catch {}
+      });
+      // Thú cưng bay (fly.*)
+      listen('fly.fly_pet_info_s2c', msg => {
+        try {
+          if (Array.isArray(msg?.pets)) for (const p of msg.pets) if (p && p.id != null) fly.pets[p.id] = p;
+          fly.loaded.pet = true;
+        } catch {}
+      });
+      listen('fly.fly_egg_info_s2c', msg => {
+        try {
+          if (Array.isArray(msg?.eggs)) {
+            fly.eggs = {};
+            for (const e of msg.eggs) if (e && e.id != null) fly.eggs[e.id] = e;
+          }
+          fly.loaded.egg = true;
+        } catch {}
+      });
+      listen('fly.fly_egg_update_s2c', msg => {
+        try { if (Array.isArray(msg?.eggs)) for (const e of msg.eggs) if (e && e.id != null) fly.eggs[e.id] = e; } catch {}
+      });
+      listen('fly.fly_hybrid_base_info_s2c', msg => {
+        try {
+          if (Array.isArray(msg?.base_list)) {
+            fly.homes = {};
+            for (const h of msg.base_list) if (h && h.id != null) fly.homes[h.id] = h;
+          }
+          if (msg?.use_list) {
+            fly.use = {};
+            const list = Array.isArray(msg.use_list) ? msg.use_list : Object.values(msg.use_list);
+            for (const u of list) if (u && u.id != null) fly.use[u.id] = u;
+          }
+          fly.loaded.base = true;
+        } catch {}
+      });
+      listen('fly.fly_hybrid_shelves_info_s2c', msg => {
+        try {
+          if (Array.isArray(msg?.shelves_list)) {
+            fly.usePet = {};
+            for (const s of msg.shelves_list) {
+              const id = s?.info?.id ?? s?.info?.info?.id;
+              if (id != null) fly.usePet[id] = s;
+            }
+          }
+          fly.loaded.use = true;
+        } catch {}
+      });
+      listen('fly.fly_hybrid_get_s2c', msg => {
+        try {
+          if (msg?.base_info && msg.base_info.id != null) fly.homes[msg.base_info.id] = msg.base_info;
+          if (Array.isArray(msg?.egg)) for (const e of msg.egg) if (e && e.id != null) fly.eggs[e.id] = e;
+          fly.pending = null; fly.ok++; fly.cooldownUntil = Date.now() + 300;
+          fly.lastReq.egg = 0; fly.lastReq.base = 0;
+          fly.status = 'Đã lấy trứng';
+        } catch {}
+      });
+      listen('fly.fly_hybrid_start_s2c', msg => {
+        try { fly.pending = null; fly.cooldownUntil = Date.now() + 1500; fly.lastReq.base = 0; fly.status = 'Đã bắt đầu bồi dưỡng'; } catch {}
+      });
+      listen('fly.fly_egg_incubate_s2c', msg => {
+        try {
+          if (!msg || Number(msg.error_code) !== 0) { fly.pending = null; fly.cooldownUntil = Date.now() + 800; return; }
+          const ids = Array.isArray(msg.id) ? msg.id : (msg.id != null ? [msg.id] : []);
+          for (const id of ids) delete fly.eggs[id];
+          for (const id of (msg.pet_ids || [])) if (id != null && !fly.hatchPending.includes(id)) fly.hatchPending.push(id);
+          fly.hatchAt = Date.now();
+          fly.reqPetAt = Date.now() + 200; fly.lastReq.pet = 0;
+          fly.pending = null; fly.cooldownUntil = Date.now() + 250;
+        } catch {}
+      });
+      listen('fly.fly_pet_resolve_s2c', msg => {
+        try { if (Number(msg?.error_code) === 0 && Array.isArray(msg?.id)) for (const id of msg.id) delete fly.pets[id]; } catch {}
+      });
       listen('relic.relic_info_s2c', onRelicInfoS2C);
       listen('relic.relic_level_up_s2c', onRelicLevelS2C);
       listen('relic.relic_equip_s2c', onRelicEquipS2C);
@@ -2055,6 +2215,8 @@ main{touch-action:pan-y}
     line('upgradeInfo',upgrades.some(enabled),`Nâng cấp · Đã xác nhận ${levels.ok+coll.ok} lượt`);
     line('dungeonInfo',state.autoDungeon,`Phó bản · ${dung.status || 'Chờ dữ liệu'}${dung.ok ? ` · Thắng ${dung.ok}` : ''}`);
     line('guardianInfo',state.autoGuardian,`Thủ hộ linh · ${guard.status || 'Chờ dữ liệu'}${guard.ok ? ` · Đã nâng ${guard.ok}` : ''}`);
+    line('wingInfo',state.autoWing,`Đeo lưng · ${wing.status || 'Chờ dữ liệu'}${wing.ok ? ` · Đã nâng ${wing.ok}` : ''}`);
+    line('flyInfo',state.autoFlyNurture,`Thú bay · ${fly.status || 'Chờ dữ liệu'}${fly.ok ? ` · Đã thu ${fly.ok}` : ''}`);
   }
 
   // AUTO RELIC (Di vật): relic.relic_info_c2s / relic_level_up_c2s {id}
@@ -2830,6 +2992,348 @@ main{touch-action:pan-y}
     }
     guard.status = 'Đã max thủ hộ linh trang bị';
     guard.cooldownUntil = now + 1200;
+  };
+
+  // ============================================================
+  // AUTO ĐEO LƯNG: mở khóa bộ sưu tập, nâng lông vũ, da, thiên phú
+  // ============================================================
+  const ensureWingGlobal = () => {
+    if (wingGlobalTried) return;
+    wingGlobalTried = true;
+    try {
+      Promise.resolve(window.System.import('chunks:///_virtual/ConfigGlobal.ts')).then(m => {
+        const cg = m?.ConfigGlobal || m?.default;
+        if (!cg) return;
+        wingGlobal = {
+          unlock: cg.back_decoration_unlock || [],
+          levels: cg.back_decoration_three_specify_level || [140, 200, 250],
+          talentLimit: Number(cg.back_talent_limit) || 4
+        };
+      }).catch(() => {});
+    } catch {}
+  };
+  const wingCfg = () => wingGlobal || {
+    unlock: [[70001, [[1001, 20], [1002, 20], [1003, 20]]], [70002, [[1001, 60], [1002, 60], [1003, 60]]], [70003, [[1001, 120], [1002, 120], [1003, 120]]]],
+    levels: [140, 200, 250], talentLimit: 4
+  };
+  const wingBookAddLev = () => {
+    let add = 0;
+    try {
+      for (const b of (window.configBack_book?.getDatas?.() || [])) {
+        if (b && wing.collections[Number(b.id)]) add += Number(b.level) || 0;
+      }
+    } catch {}
+    return add;
+  };
+  const wingUnlocked = (decId) => {
+    const entry = (wingCfg().unlock || []).find(x => x && Number(x[0]) === Number(decId));
+    if (!entry) return true;
+    const add = wingBookAddLev();
+    for (const pair of (entry[1] || [])) {
+      const fid = Number(pair?.[0]), lv = Number(pair?.[1]) || 0;
+      if (((Number(wing.feathers[fid]?.level) || 0) + add) < lv) return false;
+    }
+    return true;
+  };
+  const wingTalentInfo = () => {
+    const table = window.configBack_talent;
+    if (!table || !table.getDatas) return null;
+    if (table === wingTalentTable && wingTalentIndex) return wingTalentIndex;
+    const rowsById = {}, firstByJob = {}, maxByJobColor = {};
+    for (const r of (table.getDatas() || [])) {
+      if (!r || r.id == null) continue;
+      const id = Number(r.id), lv = Number(r.level) || 0;
+      (rowsById[id] ||= []).push(r);
+      if (lv === 1 && (!r.condition_1 || !r.condition_1.length)) {
+        (firstByJob[Number(r.job_type)] ||= []).push(r);
+      }
+      const key = Number(r.job_type) + ':' + Number(r.color_type);
+      if (!maxByJobColor[key] || id > maxByJobColor[key]) maxByJobColor[key] = id;
+    }
+    for (const id in rowsById) rowsById[id].sort((a, b) => Number(a.level) - Number(b.level));
+    wingTalentTable = table;
+    wingTalentIndex = { rowsById, firstByJob, maxByJobColor };
+    return wingTalentIndex;
+  };
+  const wingTalentActive = (id, tabData, idx) => {
+    const rows = idx.rowsById[id];
+    if (!rows || !rows.length) return false;
+    const getLv = tid => Number(tabData.talents[tid]) || 0;
+    if (getLv(id) > 0) return true;
+    const first = rows[0];
+    const maxTalent = (job, color) => idx.maxByJobColor[Number(job) + ':' + Number(color)] || 0;
+    const levFull = () => {
+      if (maxTalent(first.job_type, first.color_type) === id) {
+        let cnt = 0;
+        for (let job = 1; job <= 4; job++) for (let color = 1; color <= 3; color++) {
+          const m = maxTalent(job, color);
+          if (m && getLv(m) > 0) cnt++;
+        }
+        if (cnt >= (wingCfg().talentLimit || 4)) return false;
+      }
+      return true;
+    };
+    const cond1 = first.condition_1 || [];
+    if (!cond1.length) {
+      for (const f of (idx.firstByJob[Number(first.job_type)] || [])) {
+        if (getLv(f.id) > 0) {
+          const m = maxTalent(f.job_type, f.color_type);
+          if (m && getLv(m) === 0) return false;
+        }
+      }
+      return true;
+    }
+    for (const key of ['condition_1', 'condition_2']) {
+      const cond = first[key] || [];
+      if (!cond.length) continue;
+      let ok = true;
+      for (const c of cond) {
+        if (!Array.isArray(c)) continue;
+        if (getLv(Number(c[0])) < Number(c[1])) { ok = false; break; }
+      }
+      if (ok) return levFull();
+    }
+    return false;
+  };
+  const autoWingTick = () => {
+    if (!state.autoWing || !canSend()) return;
+    ensureWingGlobal();
+    const nm = window.netManager, now = Date.now();
+    if (now < wing.cooldownUntil) return;
+    if (wing.pending) {
+      if (now - wing.pending.at > 3000) {
+        const p = wing.pending;
+        wing.pending = null;
+        if (p && p.id != null) {
+          const prefix = p.type === 'feather' ? 'f' : p.type === 'skin' ? 's' : p.type === 'talent' ? 't' : '';
+          if (prefix) wing.blocked[prefix + p.id] = now + 15000;
+        }
+        wing.lastReq = 0;
+        wing.cooldownUntil = now + 500;
+      } else return;
+    }
+    if (!wing.loaded) {
+      if (now - wing.lastReq > 3000) { wing.lastReq = now; try { nm.send('wing.wing_info_c2s', {}); } catch {} }
+      wing.status = 'Chờ dữ liệu đeo lưng';
+      wing.cooldownUntil = now + 500;
+      return;
+    }
+    if (now - wing.lastReq > 10000) { wing.lastReq = now; try { nm.send('wing.wing_info_c2s', {}); } catch {} }
+    if (now - bag.lastReq > 4000) requestBag();
+    // 1) bộ sưu tập
+    const books = window.configBack_book?.getDatas?.() || [];
+    for (const b of books) {
+      if (!b || b.id == null) continue;
+      const id = Number(b.id);
+      if (wing.collections[id]) continue;
+      const cond = Array.isArray(b.condition) ? b.condition : [];
+      if (!cond.length || !cond.every(dec => wingUnlocked(Number(dec)))) continue;
+      wing.pending = { type: 'collection', id, at: now };
+      wing.cooldownUntil = now + 320;
+      wing.status = `Mở khóa bộ sưu tập ${id}`;
+      try { nm.send('wing.wing_collection_active_c2s', { cfg_id: id }); } catch { wing.pending = null; }
+      return;
+    }
+    // 2) lông vũ
+    const levelTable = window.configBack_level;
+    const featureIds = Object.keys(levelTable?.getDataListByMainKey?.('id') || {}).map(Number).filter(Boolean);
+    if (featureIds.length) {
+      const total = featureIds.reduce((s, id) => s + (Number(wing.feathers[id]?.level) || 0), 0);
+      const thresholds = wingCfg().levels || [140, 200, 250];
+      let cap = 0;
+      for (const t of thresholds) { if (total < 3 * t) { cap = t; break; } }
+      if (!cap) cap = 999;
+      const goods1084 = getCount(1084);
+      if (goods1084 > 0) {
+        for (const id of featureIds) {
+          if ((wing.blocked['f' + id] || 0) > now) continue;
+          const info = wing.feathers[id] || { level: 0, exp: 0 };
+          const lv = Number(info.level) || 0;
+          if (lv >= cap) continue;
+          const next = levelTable.getDataByKeys?.('id', id, 'level', lv + 1);
+          if (!next || Number(next.era_level) === 1) continue;
+          let target = next;
+          const capRow = levelTable.getDataByKeys?.('id', id, 'level', Math.min(cap, lv + 50));
+          if (capRow && Number(capRow.era_level) !== 1) target = capRow;
+          const need = Math.max(1, (Number(target.expend_exp) || 0) - (Number(info.exp) || 0));
+          const cost = Math.min(goods1084, need);
+          if (!(cost > 0)) continue;
+          wing.pending = { type: 'feather', id, at: now };
+          wing.cooldownUntil = now + 180;
+          wing.status = `Nâng lông vũ ${id} (+${cost})`;
+          try { nm.send('wing.wing_feather_level_up_c2s', { cfg_id: id, type: 1, cost }); }
+          catch { wing.pending = null; }
+          return;
+        }
+      }
+    }
+    // 3) da / đeo lưng hóa hình
+    const skinTable = window.configBack_skin;
+    const skinIds = Object.keys(skinTable?.getDataListByMainKey?.('back_id') || {}).map(Number).filter(Boolean);
+    for (const id of skinIds) {
+      if ((wing.blocked['s' + id] || 0) > now) continue;
+      const cur = Number(wing.skins[id]) || 0;
+      const rows = skinTable.getDataListByKey?.(id) || [];
+      if (!rows.length) continue;
+      let maxLv = 0;
+      for (const r of rows) maxLv = Math.max(maxLv, Number(r.skin_level) || 0);
+      if (cur >= maxLv) continue;
+      const next = skinTable.getDataByKeys?.('back_id', id, 'skin_level', cur);
+      if (!next || !Array.isArray(next.expend) || !next.expend.length) continue;
+      const gid = Number(next.expend[0]?.[0]) || 0, need = Number(next.expend[0]?.[1]) || 0;
+      if (!gid || !(need > 0)) continue;
+      const have = getCount(gid);
+      if (have < need && have + getCount(1511) < need) continue;
+      wing.pending = { type: 'skin', id, at: now };
+      wing.cooldownUntil = now + 200;
+      wing.status = `Nâng đeo lưng ${id} (${cur}→${cur + 1})`;
+      try { nm.send('wing.wing_skin_level_up_c2s', { cfg_id: id }); }
+      catch { wing.pending = null; }
+      return;
+    }
+    // 4) thiên phú đeo lưng (tab hiện tại)
+    const talentTable = window.configBack_talent;
+    const idx = wingTalentInfo();
+    const tab = Number(wing.curTab) || 1;
+    const tabData = wing.tabs[tab];
+    if (talentTable && idx && tabData) {
+      const available = getCount(1085) - (Number(tabData.count) || 0);
+      if (available > 0) {
+        const ids = Object.keys(idx.rowsById).map(Number).sort((a, b) => a - b);
+        for (const id of ids) {
+          if ((wing.blocked['t' + id] || 0) > now) continue;
+          const cur = Number(tabData.talents[id]) || 0;
+          const rows = idx.rowsById[id];
+          if (!rows || cur >= rows.length) continue;
+          if (cur === 0 && !wingTalentActive(id, tabData, idx)) continue;
+          const next = talentTable.getDataByKeys?.('id', id, 'level', cur + 1);
+          if (!next) continue;
+          const cost = Array.isArray(next.cost) ? next.cost : [];
+          let ok = true;
+          for (const c of cost) {
+            if (!Array.isArray(c)) continue;
+            const gid = Number(c[0]), need = Number(c[1]) || 0;
+            if (gid === 1085) { if (need > available) { ok = false; break; } }
+            else if (getCount(gid) < need) { ok = false; break; }
+          }
+          if (!ok) continue;
+          wing.pending = { type: 'talent', id, at: now };
+          wing.cooldownUntil = now + 150;
+          wing.status = `Nâng thiên phú ${id} (${cur}→${cur + 1})`;
+          try { nm.send('wing.wing_talent_lev_up_c2s', { type: Number(next.job_type), cfg_id: id, tab }); }
+          catch { wing.pending = null; }
+          return;
+        }
+      }
+    }
+    wing.status = 'Đã nâng tối đa đeo lưng có thể';
+    wing.cooldownUntil = now + 1000;
+  };
+
+  // ============================================================
+  // AUTO BỒI DƯỠNG THÚ BAY: ghép cặp, lấy trứng, ấp, tìm buff
+  // ============================================================
+  const autoFlyTick = () => {
+    if (!state.autoFlyNurture || !canSend()) return;
+    const nm = window.netManager, now = Date.now();
+    if (fly.done) { fly.status = fly.found ? `Đã ra thú có buff: ${fly.found}` : 'Đã xong'; return; }
+    if (now < fly.cooldownUntil) return;
+    try { window.uiMgr?.getOpenView?.('FlyPetEggGetView')?.close?.(); } catch {}
+    if (fly.pending) {
+      if (now - fly.pending.at > 3000) { fly.pending = null; fly.lastReq.base = 0; fly.cooldownUntil = now + 600; }
+      else return;
+    }
+    if (now - bag.lastReq > 4000) requestBag();
+    if (now - (fly.lastReq.base || 0) > 2500) { fly.lastReq.base = now; try { nm.send('fly.fly_hybrid_base_info_c2s', {}); } catch {} }
+    if (now - (fly.lastReq.egg || 0) > 8000) { fly.lastReq.egg = now; try { nm.send('fly.fly_egg_info_c2s', {}); } catch {} }
+    if (now - (fly.lastReq.pet || 0) > 8000 || (fly.reqPetAt && now >= fly.reqPetAt)) {
+      fly.reqPetAt = 0; fly.lastReq.pet = now;
+      try { nm.send('fly.fly_pet_info_c2s', {}); } catch {}
+    }
+    if (!fly.loaded.use && now - (fly.lastReq.use || 0) > 15000) { fly.lastReq.use = now; try { nm.send('fly.fly_hybrid_shelves_info_c2s', {}); } catch {} }
+    if (!fly.loaded.base) { fly.status = 'Chờ dữ liệu căn cứ'; fly.cooldownUntil = now + 500; return; }
+    const desired = new Set((state.flyBuffKeep || []).map(Number));
+    if (!desired.size) { fly.status = 'Chọn buff thú bay cần tìm'; fly.cooldownUntil = now + 1000; return; }
+    if (fly.hatchPending.length) {
+      for (const id of [...fly.hatchPending]) {
+        const pet = fly.pets[id];
+        if (!pet) continue;
+        fly.hatchPending = fly.hatchPending.filter(x => x !== id);
+        if (desired.size && Array.isArray(pet.entry_list) && pet.entry_list.some(e => desired.has(Number(e.k)))) {
+          const cfg = window.configFly?.getDataByKey?.(pet.config_id);
+          fly.found = cfg?.name || ('#' + pet.config_id);
+          fly.done = true;
+          fly.status = `Đã ra thú có buff: ${fly.found}`;
+          fly.cooldownUntil = now + 1000;
+          return;
+        }
+      }
+      if (fly.hatchPending.length && now - (fly.hatchAt || 0) > 8000) fly.hatchPending = [];
+    }
+    // 1) thu hoạch trứng từ căn cứ
+    const homes = Object.values(fly.homes).sort((a, b) => Number(a.id) - Number(b.id));
+    for (const h of homes) {
+      if (!h || h.id == null) continue;
+      const stateNum = Number(h.state) || 0;
+      const end = Number(h.end_time) || 0;
+      if (stateNum === 2 || (stateNum === 1 && end > 0 && end <= serverNow() + 1)) {
+        fly.pending = { type: 'get', id: h.id, at: now };
+        fly.cooldownUntil = now + 500;
+        fly.status = `Thu hoạch căn cứ ${h.id}`;
+        try { nm.send('fly.fly_hybrid_get_c2s', { id: h.id }); } catch { fly.pending = null; }
+        return;
+      }
+    }
+    // 2) ấp trứng
+    const eggIds = Object.values(fly.eggs).filter(e => e && e.id != null).map(e => e.id);
+    if (eggIds.length) {
+      const ids = eggIds.slice(0, 100);
+      fly.pending = { type: 'hatch', at: now };
+      fly.cooldownUntil = now + 400;
+      fly.status = `Đang ấp ${ids.length} trứng`;
+      try { nm.send('fly.fly_egg_incubate_c2s', { id: ids }); } catch { fly.pending = null; }
+      return;
+    }
+    // 3) bắt đầu bồi dưỡng ở căn cứ trống
+    const busy = new Set();
+    for (const h of homes) {
+      if (!h) continue;
+      if (Number(h.state) === 1 || Number(h.state) === 2) {
+        if (h.fly_a?.id) busy.add(h.fly_a.id);
+        if (h.fly_b?.id) busy.add(h.fly_b.id);
+      }
+    }
+    for (const id in fly.use) { const u = fly.use[id]; if (u && (Number(u.state) === 1 || Number(u.state) === 2)) busy.add(Number(id)); }
+    for (const id in fly.usePet) { const u = fly.usePet[id]; if (u && (Number(u.state) === 1 || Number(u.state) === 2)) busy.add(Number(id)); }
+    const freeHome = homes.find(h => h && Number(h.state) === 0 && !(h.fly_b && h.fly_b.id) && !(h.fly_a && h.fly_a.id));
+    if (!freeHome) { fly.status = 'Đang chờ căn cứ rảnh'; fly.cooldownUntil = now + 800; return; }
+    const pets = Object.values(fly.pets).filter(p => p && p.id != null && !busy.has(p.id) && p.config_id != null);
+    const hasBuff = p => Array.isArray(p.entry_list) && p.entry_list.some(e => desired.has(Number(e.k)));
+    const typeOf = p => { try { return Number(window.configFly?.getDataByKey?.(p.config_id)?.type); } catch { return NaN; } };
+    const costItem = t => ({ 0: 1163, 1: 1822, 2: 1859 })[t] || 0;
+    for (const t of [0, 1, 2]) {
+      const item = costItem(t);
+      if (!item || getCount(item) <= 0) continue;
+      const list = pets.filter(p => typeOf(p) === t).sort((a, b) =>
+        (hasBuff(b) ? 1 : 0) - (hasBuff(a) ? 1 : 0) ||
+        (Number(b.quality) || 0) - (Number(a.quality) || 0) ||
+        (Number(b.generation) || 0) - (Number(a.generation) || 0) ||
+        (Number(b.growth) || 0) - (Number(a.growth) || 0) ||
+        (Number(b.level) || 0) - (Number(a.level) || 0));
+      if (!list.length || !hasBuff(list[0])) continue;
+      let a = list[0], b = null;
+      for (let i = 1; i < list.length; i++) { if (hasBuff(list[i])) { b = list[i]; break; } }
+      if (!b) for (let i = 1; i < list.length; i++) { if (list[i].id !== a.id) { b = list[i]; break; } }
+      if (!b) continue;
+      fly.pending = { type: 'start', base: freeHome.id, at: now };
+      fly.cooldownUntil = now + 800;
+      fly.status = `Bồi dưỡng căn cứ ${freeHome.id}`;
+      try { nm.send('fly.fly_hybrid_start_c2s', { base_id: freeHome.id, fly_a_id: a.id, fly_b_id: b.id }); }
+      catch { fly.pending = null; }
+      return;
+    }
+    fly.status = 'Chưa có bố mẹ mang buff hoặc thiếu vật phẩm';
+    fly.cooldownUntil = now + 1500;
   };
 
   // ============================================================
@@ -3620,6 +4124,21 @@ main{touch-action:pan-y}
     countKept('fateKeep');
     save();
   });
+  countKept('flyBuffKeep');
+  on($('flyBuffKeepQuery'),'input',()=>filter('flyBuffKeep'));
+  on($('flyBuffKeep'),'change',({target})=>{
+    if (!target || target.type !== 'checkbox') return;
+    const id = Number(target.value);
+    const set = new Set((state.flyBuffKeep || []).map(Number));
+    if (target.checked) set.add(id); else set.delete(id);
+    state.flyBuffKeep = [...set].filter(Number.isFinite);
+    countKept('flyBuffKeep');
+    if (state.autoFlyNurture) {
+      fly.done = false; fly.found = null; fly.hatchPending = []; fly.cooldownUntil = 0;
+      fly.status = 'Đang chuẩn bị';
+    }
+    save();
+  });
   let fateKeepSig = '';
   function refreshFateKeep() {
     const table = window.configFate_fusion;
@@ -3655,6 +4174,37 @@ main{touch-action:pan-y}
     }
     container.replaceChildren(fragment);
     filter('fateKeep');
+  }
+  let flyBuffSig = '';
+  function refreshFlyBuffs() {
+    const table = window.configFly_entry;
+    const container = $('flyBuffKeep');
+    if (!table?.getDatas || !container) return;
+    const names = new Map();
+    for (const row of (table.getDatas() || [])) {
+      const id = Number(row?.id);
+      if (!id || names.has(id)) continue;
+      const name = String(row?.name || ('Buff #' + id));
+      names.set(id, name);
+    }
+    if (!names.size) return;
+    const arr = [...names.entries()].sort((a, b) => a[1].localeCompare(b[1], 'vi'));
+    const signature = arr.map(x => x[0] + ':' + x[1]).join('|');
+    if (signature === flyBuffSig && container.children.length) return;
+    flyBuffSig = signature;
+    const selected = new Set((state.flyBuffKeep || []).map(Number));
+    const fragment = document.createDocumentFragment();
+    for (const [id, name] of arr) {
+      const label = document.createElement('label'), input = document.createElement('input');
+      input.type = 'checkbox';
+      input.value = id;
+      input.checked = selected.has(id);
+      label.dataset.search = fold(name);
+      label.append(input, name);
+      fragment.append(label);
+    }
+    container.replaceChildren(fragment);
+    filter('flyBuffKeep');
   }
   function refreshLists() {
     if (state.minimized) return;
@@ -3697,6 +4247,7 @@ main{touch-action:pan-y}
       filter(id);
     }
     refreshFateKeep();
+    refreshFlyBuffs();
   }
 
     const fireClick = (pt) => {
@@ -3916,7 +4467,7 @@ main{touch-action:pan-y}
       if (enabled(key) && state.lessFx) window.uiMgr?.getOpenView?.(name)?.close?.();
     },120);
   }
-  const caches = [bag,resCounts,drawBlocked,coll,mine,sci,farm,dung,tower,relic,furn,path,pray,fate,equip,player,levels,rewards,guard];
+  const caches = [bag,resCounts,drawBlocked,coll,mine,sci,farm,dung,tower,relic,furn,path,pray,fate,equip,player,levels,rewards,guard,wing,fly];
   const clean = JSON.stringify(caches);
   function resetData() {
     clearDelayed();
@@ -3962,6 +4513,8 @@ main{touch-action:pan-y}
     ['autoFateLevel',autoFateLevelTick,()=>fate.levelCooldown],
     ['autoFateFusion',autoFateFusionTick,()=>fate.fusionCooldown],
     ['autoGuardian',autoGuardianTick,()=>guard.cooldownUntil],
+    ['autoWing',autoWingTick,()=>wing.cooldownUntil],
+    ['autoFlyNurture',autoFlyTick,()=>fly.cooldownUntil],
     ['autoEquip',autoEquipTick,()=>equip.cooldownUntil]
   ];
   let active = [], taskTimer, pollTimer;
@@ -4056,6 +4609,28 @@ main{touch-action:pan-y}
           try {
             window.netManager.send('angel.angel_list_c2s', {});
             window.netManager.send('angel.angel_star_array_c2s', {});
+          } catch {}
+          requestBag();
+        }
+      }
+      if (key === 'autoWing') {
+        wing.pending = null; wing.lastReq = 0; wing.cooldownUntil = 0; wing.blocked = {};
+        wing.status = state.autoWing ? 'Đang chuẩn bị' : '';
+        if (state.autoWing) {
+          try { window.netManager.send('wing.wing_info_c2s', {}); } catch {}
+          requestBag();
+        }
+      }
+      if (key === 'autoFlyNurture') {
+        fly.pending = null; fly.cooldownUntil = 0; fly.done = false; fly.found = null; fly.hatchPending = [];
+        fly.lastReq = { base: 0, pet: 0, egg: 0, use: 0 };
+        fly.status = state.autoFlyNurture ? 'Đang chuẩn bị' : '';
+        if (state.autoFlyNurture) {
+          try {
+            window.netManager.send('fly.fly_hybrid_base_info_c2s', {});
+            window.netManager.send('fly.fly_egg_info_c2s', {});
+            window.netManager.send('fly.fly_pet_info_c2s', {});
+            window.netManager.send('fly.fly_hybrid_shelves_info_c2s', {});
           } catch {}
           requestBag();
         }
