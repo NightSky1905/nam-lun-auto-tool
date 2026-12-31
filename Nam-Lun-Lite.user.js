@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nấm Lùn · Lite
 // @namespace    mush.redeem.lite
-// @version      2.12.0
+// @version      2.13.0
 // @description  Tự động hóa, tốc độ trận, chỉ số chiến đấu và đồ họa nhẹ cho Nấm Lùn.
 // @updateURL    https://raw.githubusercontent.com/NightSky1905/nam-lun-auto-tool/main/Nam-Lun-Lite.user.js
 // @downloadURL  https://raw.githubusercontent.com/NightSky1905/nam-lun-auto-tool/main/Nam-Lun-Lite.user.js
@@ -45,7 +45,7 @@
   };
   const groups = [
     ['Hằng ngày', [['autoClaim','Nhận tất cả'],['autoEquip','Tự mặc đồ'],['autoMine','Đào mỏ'],['autoFarm','Trồng trọt'],['autoDungeon','Phó bản']]],
-    ['Nâng cấp', [['autoSkills','Kỹ năng'],['autoPets','Thú cưng'],['autoPetTalent','Thiên phú đồng hành'],['autoLamp','Đèn thần'],['autoMount','Thú cưỡi'],['autoMountTalent','Talent thú cưỡi'],['autoArtifact','Thần khí'],['autoTitle','Danh hiệu'],['autoEnhance','Thư viện'],['autoRelic','Di vật'],['autoScience','Nghiên cứu'],['autoFurnace','Lò ma pháp'],['autoStarTower','Tháp Sao'],['autoBadge','Huy hiệu']]],
+    ['Nâng cấp', [['autoSkills','Kỹ năng'],['autoPets','Thú cưng'],['autoPetTalent','Thiên phú đồng hành'],['autoLamp','Đèn thần'],['autoMount','Thú cưỡi'],['autoMountTalent','Talent thú cưỡi'],['autoArtifact','Thần khí'],['autoTitle','Danh hiệu'],['autoEnhance','Thư viện'],['autoRelic','Di vật'],['autoScience','Nghiên cứu'],['autoFurnace','Lò ma pháp'],['autoStarTower','Tháp Sao'],['autoBadge','Huy hiệu'],['autoGuardian','Thủ hộ linh']]],
     ['Tiện ích', [['autoSciSpeed','Tăng tốc nghiên cứu'],['autoDrawSkill','Triệu hồi kỹ năng'],['autoDrawPet','Triệu hồi thú cưng'],['autoPath','Con đường'],['autoPray','Cầu nguyện']]]
   ];
   const fateGroup = [['autoFate','Triệu hồi Võ Hồn'],['autoFateTower','Leo tháp'],['autoFateLevel','Nâng cấp Võ Hồn đang trang bị'],['autoFateFusion','Tự chế Võ Hồn hồng']];
@@ -71,7 +71,7 @@
     paused: saved.paused === true, minimized: saved.minimized === true,
     useGems: false
   };
-  const upgrades = ['autoSkills','autoPets','autoPetTalent','autoLamp','autoEnhance','autoScience','autoRelic','autoFurnace','autoMount','autoMountTalent','autoArtifact','autoTitle','autoStarTower','autoBadge'];
+  const upgrades = ['autoSkills','autoPets','autoPetTalent','autoLamp','autoEnhance','autoScience','autoRelic','autoFurnace','autoMount','autoMountTalent','autoArtifact','autoTitle','autoStarTower','autoBadge','autoGuardian'];
   for (const key of flags) state[key] = saved[key] === true;
   const previous = saved;
   for (const [key,pool] of [['autoDrawSkill','1'],['autoDrawPet','2']]) {
@@ -215,7 +215,7 @@ main{touch-action:pan-y}
             </div>
             ${groups.map(([name,items])=>`<h2>${name}</h2><div class="grid">${items.map(toggle).join('')}</div>`).join('')}
             <div class="feedback" role="status">
-              <p id="claimInfo" hidden></p><p id="equipInfo" hidden></p><p id="upgradeInfo" hidden></p>
+              <p id="claimInfo" hidden></p><p id="equipInfo" hidden></p><p id="upgradeInfo" hidden></p><p id="dungeonInfo" hidden></p><p id="guardianInfo" hidden></p>
             </div>
             <div id="farmOptions">${row('farmSeed','Hạt giống',[[0,'Tự chọn'],...[101,102,103,105,106,107].map(id=>[id,'Hạt '+id])])}</div>
             <div id="dungeonOptions">${row('dungeonType','Phó bản',[[0,'Tất cả'],[2,'Tập Kích Kẻ Trộm Đèn Thần'],[3,'Khiêu Chiến Hang Rồng Băng'],[9,'Tháp Thời Gian Hỗn Loạn'],[22,'Khám Phá Thần Điện Hỏa Diệm'],[57,'Đánh Dẹp U Linh Giả Tưởng']])}</div>
@@ -626,7 +626,10 @@ main{touch-action:pan-y}
   // Phó bản quét nhanh: type -> goods vé vào (ConfigGlobal.res_chapter)
   const DUNG_TICKET = { 2: 1003, 3: 1004, 9: 1011, 22: 1075, 57: 7004, 38: 1326 };
   const DUNG_TYPES = [2, 3, 9, 22, 57];
-  const dung = { list: {}, pending: null, blocked: {}, lastReq: 0, cooldownUntil: 0, lastEnterAt: 0, enterBlocked: {} };
+  const DUNG_NAMES = { 2: 'Tập Kích Kẻ Trộm Đèn Thần', 3: 'Khiêu Chiến Hang Rồng Băng', 9: 'Tháp Thời Gian Hỗn Loạn', 22: 'Khám Phá Thần Điện Hỏa Diệm', 57: 'Đánh Dẹp U Linh Giả Tưởng' };
+  const dung = { list: {}, solo: {}, pending: null, blocked: {}, lastReq: 0, cooldownUntil: 0, lastEnterAt: 0, enterBlocked: {}, claimUntil: 0, soloReq: 0, status: '', ok: 0, fail: 0 };
+  // Thủ Hộ Linh (angel.*): nâng sao tối đa cho các thẻ đang trang bị
+  const guard = { cards: {}, byId: {}, equipped: [], formsLoaded: false, listReq: 0, formReq: 0, pending: null, cooldownUntil: 0, blocked: {}, ok: 0, status: '' };
   const FATE_TOWER_TYPE = 11;
   const tower = { pending: null, blockedUntil: 0, cooldownUntil: 0, lastReq: 0, lastEnterAt: 0 };
   const MINE_TOOLS = [
@@ -639,7 +642,7 @@ main{touch-action:pan-y}
   // Lò Ma Pháp (equip.equip_refine_*)
   const furn = { info: null, pending: null, blockUntil: 0, lastReq: 0, cooldownUntil: 0 };
   // Con đường sinh mệnh (act2.act_path_*)
-  const path = { usePlan: 1, plans: {}, unlock: {}, pending: null, cooldownUntil: 0, lastReq: 0 };
+  const path = { usePlan: 1, plans: {}, unlock: {}, pending: null, cooldownUntil: 0, lastReq: 0, autoSynced: {} };
   // Cầu nguyện / Tượng (home.home_farm_statue_*)
   const pray = { info: null, pending: null, lastReq: 0, cooldownUntil: 0 };
   // Võ Hồn (fate.*): cầu nguyện + phân tách + nâng cấp/chế
@@ -901,7 +904,7 @@ main{touch-action:pan-y}
         if (msg.new_land) setLand(msg.new_land);
       } catch {}
     };
-    // ----- Phó bản (quét) -----
+    // ----- Phó bản (vào trận, không quét) -----
     const setDungeon = (d) => {
       if (!d || d.type == null) return;
       const prev = dung.list[d.type] || {};
@@ -943,10 +946,14 @@ main{touch-action:pan-y}
         }
         if (DUNG_TYPES.includes(type)) {
           if (Number(msg.code) !== 0) {
-            dung.blocked[type] = now + 180000;
+            dung.blocked[type] = now + 15000;
             dung.pending = null;
+            dung.status = `Không vào được ${DUNG_NAMES[type] || ('phó bản ' + type)}`;
+          } else {
+            dung.pending = null;
+            dung.status = `Đang vào trận ${DUNG_NAMES[type] || ('phó bản ' + type)}...`;
           }
-          dung.cooldownUntil = now + 1200;
+          dung.cooldownUntil = now + 1000;
         }
       } catch {}
     };
@@ -964,9 +971,19 @@ main{touch-action:pan-y}
         }
         if (DUNG_TYPES.includes(type)) {
           dung.pending = null;
-          if (lose) dung.blocked[type] = now + 180000;
-          else dung.cooldownUntil = now + 1500;
+          dung.claimUntil = now + 8000;
           dung.lastReq = 0;
+          if (lose) {
+            dung.blocked[type] = now + 12000;
+            dung.fail = (dung.fail || 0) + 1;
+            dung.status = `Thua ${DUNG_NAMES[type] || ('phó bản ' + type)}, thử lại sau`;
+          } else {
+            delete dung.blocked[type];
+            dung.ok = (dung.ok || 0) + 1;
+            dung.fail = 0;
+            dung.cooldownUntil = now + 900;
+            dung.status = `Đã thắng ${DUNG_NAMES[type] || ('phó bản ' + type)}, nhận thưởng`;
+          }
         }
       } catch {}
     };
@@ -1082,7 +1099,15 @@ main{touch-action:pan-y}
     onPathReplaceS2C = (msg) => { try { if (msg && msg.path_info) applyPathInfo(msg.path_info); path.pending = null; path.cooldownUntil = Date.now() + 250; } catch {} };
     onPathLockS2C = (msg) => { try { if (msg && msg.path_info) applyPathInfo(msg.path_info); path.pending = null; path.cooldownUntil = Date.now() + 180; } catch {} };
     onPathUsePlanS2C = (msg) => { try { if (msg && msg.id != null) path.usePlan = Number(msg.id) || path.usePlan; } catch {} };
-    onPathAutoS2C = (msg) => { try { if (msg && msg.path_info) applyPathInfo(msg.path_info); path.pending = null; path.cooldownUntil = Date.now() + 150; } catch {} };
+    onPathAutoS2C = (msg) => {
+      try {
+        if (msg && msg.path_info) applyPathInfo(msg.path_info);
+        const p = path.pending;
+        if (p && p.type === 'auto' && p.trunkId != null && p.sig) path.autoSynced[p.trunkId] = p.sig;
+        path.pending = null;
+        path.cooldownUntil = Date.now() + 150;
+      } catch {}
+    };
     // ----- Cầu nguyện (Tượng) -----
     onStatueInfoS2C = (msg) => {
       try { if (msg && Array.isArray(msg.tab_list)) { pray.info = msg; pray.pending = null; pray.cooldownUntil = Date.now() + 200; } } catch {}
@@ -1297,6 +1322,93 @@ main{touch-action:pan-y}
       listen('dungeon.dungeon_battle_start_s2c', onDungBattleStartS2C);
       listen('dungeon.dungeon_battle_result_s2c', onDungBattleResultS2C);
       listen('dungeon.dungeon_result_s2c', onDungResultS2C);
+      listen('dungeon.dungeon_league_hard_info_s2c', msg => { try { if (msg) Object.assign(dung.solo, msg); } catch {} });
+      listen('dungeon.dungeon_league_hard_buff_s2c', msg => { try { if (msg) Object.assign(dung.solo, msg); } catch {} });
+      // Thủ Hộ Linh: danh sách thẻ, đội hình đang dùng, nâng sao
+      const mergeAngelCard = (row) => {
+        if (!row) return null;
+        const id = Number(row.id ?? row.config_id) || 0;
+        const cfg = Number(row.config_id ?? row.id) || 0;
+        if (!cfg) return null;
+        const prev = guard.cards[cfg] || guard.byId[id] || { cfg, id: id || cfg, star: 0 };
+        const card = {
+          cfg,
+          id: id || prev.id || cfg,
+          star: row.star != null ? Number(row.star) || 0 : prev.star
+        };
+        guard.cards[cfg] = card;
+        if (card.id) guard.byId[card.id] = card;
+        return card;
+      };
+      listen('angel.angel_list_s2c', msg => {
+        try {
+          if (!Array.isArray(msg?.angel_list)) return;
+          guard.cards = {};
+          guard.byId = {};
+          for (const row of msg.angel_list) mergeAngelCard(row);
+          const p = guard.pending;
+          if (p) {
+            const card = guard.cards[p.cfg];
+            if (card && card.star > p.star) {
+              guard.ok++;
+              delete guard.blocked[p.cfg];
+              guard.pending = null;
+              guard.cooldownUntil = Date.now() + 260;
+              guard.status = `Đã nâng sao ${card.star}`;
+            }
+          }
+        } catch {}
+      });
+      listen('angel.angel_list_update_s2c', msg => {
+        try {
+          if (Array.isArray(msg?.update_list)) for (const row of msg.update_list) mergeAngelCard(row);
+          const p = guard.pending;
+          if (p) {
+            const card = guard.cards[p.cfg];
+            if (card && card.star > p.star) {
+              guard.ok++;
+              delete guard.blocked[p.cfg];
+              guard.pending = null;
+              guard.cooldownUntil = Date.now() + 260;
+              guard.status = `Đã nâng sao ${card.star}`;
+            }
+          }
+        } catch {}
+      });
+      listen('angel.angel_star_array_s2c', msg => {
+        try {
+          if (!msg) return;
+          const tab = Number(msg.tab) || 0;
+          const list = Array.isArray(msg.tab_list) ? msg.tab_list : [];
+          const cur = list.find(t => t && Number(t.tab) === tab) || list[0];
+          const pos = cur && Array.isArray(cur.pos_list) ? cur.pos_list : [];
+          guard.equipped = [...new Set(pos.map(x => Number(x && (x.v ?? x.k)) || 0).filter(Boolean))];
+          guard.formsLoaded = true;
+        } catch {}
+      });
+      listen('angel.angel_upgrade_star_s2c', msg => {
+        try {
+          const row = msg && (msg.angel || msg.card || msg);
+          if (row && row.config_id != null) mergeAngelCard(row);
+          const p = guard.pending;
+          if (p) {
+            const card = guard.cards[p.cfg];
+            if (row && row.star != null && card) {
+              const same = row.config_id != null
+                ? Number(row.config_id) === p.cfg
+                : (Number(row.id) === p.cfg || Number(row.id) === Number(p.id));
+              if (same) card.star = Math.max(card.star, Number(row.star) || 0);
+            }
+            if (card && card.star > p.star) {
+              guard.ok++;
+              delete guard.blocked[p.cfg];
+              guard.pending = null;
+              guard.cooldownUntil = Date.now() + 260;
+              guard.status = `Đã nâng sao ${card.star}`;
+            }
+          }
+        } catch {}
+      });
       listen('relic.relic_info_s2c', onRelicInfoS2C);
       listen('relic.relic_level_up_s2c', onRelicLevelS2C);
       listen('relic.relic_equip_s2c', onRelicEquipS2C);
@@ -1941,6 +2053,8 @@ main{touch-action:pan-y}
     line('claimInfo',state.autoClaim,`Thưởng · Đã nhận ${claim.ok} lượt${Object.keys(claim.pending).length ? ' · Chờ xác nhận' : ''}`);
     line('equipInfo',state.autoEquip,`Trang bị · Đã mặc ${equip.ok || 0} món · ${equip.pending?'Chờ xác nhận':equip.note || (!equip.tabReady || !equip.loaded || !ownRoleId?'Chờ dữ liệu':`Bộ ${equip.tab}`)}`);
     line('upgradeInfo',upgrades.some(enabled),`Nâng cấp · Đã xác nhận ${levels.ok+coll.ok} lượt`);
+    line('dungeonInfo',state.autoDungeon,`Phó bản · ${dung.status || 'Chờ dữ liệu'}${dung.ok ? ` · Thắng ${dung.ok}` : ''}`);
+    line('guardianInfo',state.autoGuardian,`Thủ hộ linh · ${guard.status || 'Chờ dữ liệu'}${guard.ok ? ` · Đã nâng ${guard.ok}` : ''}`);
   }
 
   // AUTO RELIC (Di vật): relic.relic_info_c2s / relic_level_up_c2s {id}
@@ -2092,7 +2206,8 @@ main{touch-action:pan-y}
     const now = Date.now();
     if (now < path.cooldownUntil) return;
     if (path.pending) {
-      if (now - path.pending.at > 4000) {
+      const wait = path.pending.bulk ? 8000 : 4000;
+      if (now - path.pending.at > wait) {
         path.pending = null;
         path.plans = {};
         path.lastReq = 0;
@@ -2152,7 +2267,8 @@ main{touch-action:pan-y}
         Number(curAuto[i]?.k) === x.k && Number(curAuto[i]?.v) === x.v);
       if (!sameAuto) {
         trunk.auto = wantAuto;
-        path.pending = { type: "auto", at: now };
+        const wantSig = JSON.stringify(wantAuto.map(x => [x.k, x.v]));
+        path.pending = { type: "auto", at: now, trunkId: trunk.id, sig: wantSig };
         path.cooldownUntil = now + 200;
         try {
           nm.send("act2.act_path_auto_interception_c2s", {
@@ -2211,12 +2327,25 @@ main{touch-action:pan-y}
       let locked = 0;
       for (const n of nodes) if (n.is_lock) locked++;
       if (locked >= nodes.length) continue;
-      if (getCount(PATH_REFRESH_GOODS) < PATH_REFRESH_COST) continue;
-      if (locked > 0 && getCount(PATH_LOCK_GOODS) < PATH_LOCK_COST * locked) continue;
-      path.pending = { type: "enlighten", at: now };
-      path.cooldownUntil = now + 650;
-      try { nm.send("act2.act_path_enlighten_c2s", { tab_id: tabId, path_cfg_id: trunk.path_id, path_id: trunk.id }); }
-      catch { path.pending = null; }
+      const refreshHave = getCount(PATH_REFRESH_GOODS);
+      const lockHave = getCount(PATH_LOCK_GOODS);
+      if (refreshHave < PATH_REFRESH_COST) continue;
+      if (locked > 0 && lockHave < PATH_LOCK_COST * locked) continue;
+      // Dùng cơ chế "Cảm ứng x999" của game: tab_id = (10000 + số lần) * 10 + plan
+      const wantSig = JSON.stringify(wantAuto.map(x => [x.k, x.v]));
+      const bulkOk = path.autoSynced?.[trunk.id] === wantSig;
+      let rolls = 1;
+      if (bulkOk) {
+        rolls = Math.min(999, Math.floor(refreshHave / PATH_REFRESH_COST));
+        if (locked > 0) rolls = Math.min(rolls, Math.floor(lockHave / (PATH_LOCK_COST * locked)));
+        rolls = Math.max(1, rolls);
+      }
+      path.pending = { type: "enlighten", at: now, bulk: rolls > 1 };
+      path.cooldownUntil = now + (rolls > 1 ? 900 : 650);
+      try {
+        const tid = rolls > 1 ? (10000 + rolls) * 10 + tabId : tabId;
+        nm.send("act2.act_path_enlighten_c2s", { tab_id: tid, path_cfg_id: trunk.path_id, path_id: trunk.id });
+      } catch { path.pending = null; }
       return;
     }
   };
@@ -2616,73 +2745,243 @@ main{touch-action:pan-y}
   };
 
   // ============================================================
-  // AUTO DUNGEON — quét phó bản nhanh (dungeon_sweep_c2s)
+  // AUTO THỦ HỘ LINH: nâng sao tối đa cho thẻ đang trang bị
   // ============================================================
-  const enterDungeonBattle = (d, level) => {
+  const angelMaxStar = (cfgId) => {
     try {
-      const ui = window.uiMgr;
-      if (!ui || typeof ui.openView !== 'function') return false;
-      const existing = typeof ui.getOpenView === 'function' ? ui.getOpenView('DungeonLevelView') : null;
-      if (existing) { try { existing.close && existing.close(); } catch {} return 'closing'; }
-      const view = ui.openView('DungeonLevelView', d);
-      if (!view || !view.btnGoto) return false;
-      try { view.data = d; } catch {}
-      try { view.curLevel = Math.max(1, Number(level) || Number(d.max_level) || 1); } catch {}
-      try { if (typeof view.updateInfo === 'function') view.updateInfo(); } catch {}
-      later(() => {
-        if (!state.autoDungeon || !canSend() || (ui.getOpenView && ui.getOpenView('DungeonLevelView') !== view)) return;
-        try { view.btnGoto.emit('click'); } catch {}
-        later(() => { try { if (view.close) view.close(); } catch {} }, 1000);
-      }, 150);
-      return true;
-    } catch { return false; }
+      let max = 0;
+      const list = window.configAngel_star?.getDataListByKey?.(cfgId) || [];
+      for (const row of list) max = Math.max(max, Number(row?.star) || 0);
+      if (max > 0) return max;
+      for (const row of (window.configAngel_star?.getDatas?.() || [])) {
+        if (row && Number(row.id) === Number(cfgId)) max = Math.max(max, Number(row.star) || 0);
+      }
+      return max;
+    } catch { return 0; }
+  };
+  const angelAltGoods = (cfgId) => {
+    try {
+      const q = Number(window.configAngel?.getDataByKey?.(cfgId)?.quality) || 1;
+      return ({ 1: 1973, 2: 1974, 3: 1975 })[q] || 0;
+    } catch { return 0; }
+  };
+  const autoGuardianTick = () => {
+    if (!state.autoGuardian || !canSend()) return;
+    const nm = window.netManager;
+    const now = Date.now();
+    if (now < guard.cooldownUntil) return;
+    if (guard.pending) {
+      if (now - guard.pending.at > 2500) {
+        guard.pending = null;
+        guard.listReq = 0;
+        guard.cooldownUntil = now + 600;
+      } else return;
+    }
+    if (!Object.keys(guard.cards).length || !guard.formsLoaded) {
+      if (now - guard.listReq > 4000) {
+        guard.listReq = now;
+        try { nm.send('angel.angel_list_c2s', {}); } catch {}
+        try { nm.send('angel.angel_star_array_c2s', {}); } catch {}
+      }
+      guard.status = 'Chờ dữ liệu thủ hộ linh';
+      guard.cooldownUntil = now + 500;
+      return;
+    }
+    if (now - guard.listReq > 10000) {
+      guard.listReq = now;
+      try { nm.send('angel.angel_list_c2s', {}); } catch {}
+    }
+    if (now - guard.formReq > 15000) {
+      guard.formReq = now;
+      try { nm.send('angel.angel_star_array_c2s', {}); } catch {}
+    }
+    if (now - bag.lastReq > 4000) requestBag();
+    if (!guard.equipped.length) {
+      guard.status = 'Chưa có thủ hộ linh trang bị';
+      guard.cooldownUntil = now + 1000;
+      return;
+    }
+    for (const rawId of guard.equipped) {
+      const card = guard.cards[rawId] || guard.byId[rawId];
+      if (!card) continue;
+      const cfgId = card.cfg;
+      const max = angelMaxStar(cfgId);
+      if (!(max > 0) || card.star >= max) continue;
+      if ((guard.blocked[cfgId] || 0) > now) continue;
+      let cost = null;
+      try { cost = window.configAngel_star?.getDataByKeys?.('id', cfgId, 'star', card.star); } catch {}
+      const expend = cost && Array.isArray(cost.expend) ? cost.expend : null;
+      const gid = expend ? Number(expend[0]) : 0;
+      const need = expend ? Number(expend[1]) : 0;
+      if (!gid || !(need > 0)) continue;
+      const have = getCount(gid);
+      const alt = angelAltGoods(cfgId);
+      if (have < need && !(alt && getCount(alt) + have >= need)) {
+        guard.blocked[cfgId] = now + 8000;
+        continue;
+      }
+      const id = card.id || cfgId;
+      guard.pending = { cfg: cfgId, id, star: card.star, at: now };
+      guard.cooldownUntil = now + 320;
+      guard.status = `Đang nâng sao ${card.star + 1}/${max}`;
+      try { nm.send('angel.angel_upgrade_star_c2s', { id }); }
+      catch { guard.pending = null; }
+      return;
+    }
+    guard.status = 'Đã max thủ hộ linh trang bị';
+    guard.cooldownUntil = now + 1200;
+  };
+
+  // ============================================================
+  // AUTO DUNGEON — vào trận tầng max, nhận thưởng, lặp lại (không quét)
+  // ============================================================
+  const closeDungeonReward = (now) => {
+    const ui = window.uiMgr;
+    if (!ui || typeof ui.getOpenView !== 'function') return false;
+    let acted = false;
+    const names = ['SoloHardResultView', 'SoloHardResultView2', 'MountDungeonRewardView', 'DungeonDefeatView'];
+    if (now < (dung.claimUntil || 0)) names.push('GoodsGetView');
+    for (const name of names) {
+      const view = ui.getOpenView(name);
+      if (!view) continue;
+      acted = true;
+      try { view.close?.(); } catch {}
+    }
+    return acted;
   };
 
   const autoDungeonTick = () => {
     if (!state.autoDungeon || !canSend()) return;
     const nm = window.netManager;
     const now = Date.now();
-    // đang đánh/đang load trận thì chờ
+    const ui = window.uiMgr;
+    if (!ui || typeof ui.openView !== 'function') return;
+    // đang đánh / đang load trận thì chờ
     try {
       const bm = window.battleMain;
-      if (bm && bm.runState !== 1) return; // RunState.Stop = 1
+      if (bm && bm.runState !== 1) { // RunState.Stop = 1
+        const type = Number(bm.data?.chapterType) || 0;
+        const level = Number(bm.data?.chapterId) || 0;
+        if (DUNG_TYPES.includes(type)) dung.status = `Đang đánh ${DUNG_NAMES[type] || ('phó bản ' + type)}${level ? ' · tầng ' + level : ''}`;
+        return;
+      }
+      const cdc = window.chapterDataCache;
+      if (cdc && Number(cdc.currentLoadType) !== 0) {
+        dung.status = 'Đang vào trận...';
+        return;
+      }
     } catch {}
+    // claim/đóng popup thưởng trước khi vào trận tiếp
+    if (closeDungeonReward(now)) {
+      dung.status = 'Đang nhận thưởng...';
+      dung.cooldownUntil = Math.max(dung.cooldownUntil, now + 220);
+      return;
+    }
     if (now < dung.cooldownUntil) return;
-    if (now - Math.max(tower.lastReq, dung.lastReq) > 8000) {
+    if (now - dung.lastReq > 6000) {
       dung.lastReq = now;
       try { nm.send('dungeon.dungeon_list_c2s', {}); } catch {}
     }
-    if (dung.pending) {
-      if (now - dung.pending.at > 2000) {
-        dung.blocked[dung.pending.type] = now + 300000;
-        dung.pending = null;
-      } else return;
-    }
     if (now - bag.lastReq > 4000) requestBag();
-    // Ưu tiên phó bản có tầng cao nhất trước
-    const wantedType = Number(state.dungeonType) || 0;
+    const wanted = Number(state.dungeonType) || 0;
+    if (wanted === 57 || wanted === 0) {
+      if (now - (dung.soloReq || 0) > 8000) {
+        dung.soloReq = now;
+        try { nm.send('dungeon.dungeon_league_hard_info_c2s', {}); } catch {}
+      }
+    }
+    if (dung.pending) {
+      if (now - dung.pending.at > 2500) {
+        const type = dung.pending.type;
+        dung.pending = null;
+        dung.blocked[type] = now + 8000;
+        try { ui.getOpenView?.('DungeonLevelView')?.close?.(); } catch {}
+        try { ui.getOpenView?.('SoloHardEnterView')?.close?.(); } catch {}
+        dung.status = 'Không vào được, thử lại...';
+      }
+      return;
+    }
+    // đóng view cũ còn kẹt để mở lại sạch
+    try { ui.getOpenView?.('DungeonLevelView')?.close?.(); } catch {}
+    try { ui.getOpenView?.('SoloHardEnterView')?.close?.(); } catch {}
+    if (wanted === 57 && !dung.list[57]) dung.list[57] = { type: 57, max_level: 1, cur_level: 0, ext: [] };
     const types = Object.values(dung.list)
       .map(d => Number(d?.type))
-      .filter(t => DUNG_TYPES.includes(t) && dung.list[t] && (!wantedType || t === wantedType))
-      .sort((a, b) => (Number(dung.list[b]?.max_level)||0) - (Number(dung.list[a]?.max_level)||0));
-    for (let i = 0; i < types.length; i++) {
-      const type = types[i];
+      .filter(t => DUNG_TYPES.includes(t) && dung.list[t] && (!wanted || t === wanted))
+      .sort((a, b) => (Number(dung.list[b]?.max_level) || 0) - (Number(dung.list[a]?.max_level) || 0));
+    if (!types.length) {
+      dung.status = wanted ? `Chờ dữ liệu ${DUNG_NAMES[wanted] || ('phó bản ' + wanted)}` : 'Chờ danh sách phó bản';
+      return;
+    }
+    let reason = '';
+    for (const type of types) {
       const d = dung.list[type];
       if (!d) continue;
-      if (dung.blocked[type] && dung.blocked[type] > now) continue;
+      if ((dung.blocked[type] || 0) > now) continue;
       const maxL = Number(d.max_level) || 0;
       if (!(maxL > 0)) continue;
       const ticket = DUNG_TICKET[type];
-      if (ticket && getCount(ticket) <= 0) continue;
-      if (dung.enterBlocked[type] && dung.enterBlocked[type] > now) continue;
-      if (tower.pending || now - tower.lastEnterAt < 2500 || now - dung.lastEnterAt < 5000) continue;
-      // Luôn vào tầng cao nhất đang mở để leo max
-      const ok = enterDungeonBattle(d, maxL);
+      if (ticket && getCount(ticket) <= 0) {
+        reason = `Hết vé ${DUNG_NAMES[type] || ('phó bản ' + type)}`;
+        continue;
+      }
+      if (type === 57) {
+        const s = dung.solo || {};
+        if (Number(s.state) !== 1) {
+          reason = 'U Linh Giả Tưởng chưa mở';
+          continue;
+        }
+      }
+      if (now - dung.lastEnterAt < 1200) return;
       dung.lastEnterAt = now;
-      if (ok === 'closing') { dung.cooldownUntil = now + 500; return; }
-      if (ok) { dung.cooldownUntil = now + 2000; return; }
-      dung.enterBlocked[type] = now + 15000;
+      dung.pending = { type, level: maxL, at: now };
+      dung.cooldownUntil = now + 3000;
+      dung.status = `Đang vào ${DUNG_NAMES[type] || ('phó bản ' + type)} · tầng ${maxL}`;
+      if (type === 57) {
+        let view = null;
+        try { view = ui.openView('SoloHardEnterView'); } catch {}
+        if (!view || !view.btnGo) {
+          dung.pending = null;
+          dung.blocked[type] = now + 5000;
+          dung.status = 'Chưa mở được U Linh Giả Tưởng';
+          return;
+        }
+        try { view.data = d; view.curLevel = maxL; } catch {}
+        later(() => {
+          if (!state.autoDungeon || !canSend() || ui.getOpenView?.('SoloHardEnterView') !== view) return;
+          if (Number(dung.solo?.state) !== 1) {
+            try { view.close?.(); } catch {}
+            dung.pending = null;
+            dung.blocked[57] = Date.now() + 10000;
+            return;
+          }
+          try { view.btnGo.emit('click'); } catch {}
+          later(() => { try { if (ui.getOpenView?.('SoloHardEnterView') === view) view.close?.(); } catch {} }, 500);
+        }, 180);
+      } else {
+        let view = null;
+        try { view = ui.openView('DungeonLevelView', d); } catch {}
+        if (!view || !view.btnGoto) {
+          dung.pending = null;
+          dung.blocked[type] = now + 5000;
+          dung.status = 'Chưa mở được phó bản';
+          return;
+        }
+        try {
+          view.data = d;
+          view.curLevel = maxL;
+          if (typeof view.updateInfo === 'function') view.updateInfo();
+        } catch {}
+        later(() => {
+          if (!state.autoDungeon || !canSend() || ui.getOpenView?.('DungeonLevelView') !== view) return;
+          try { view.btnGoto.emit('click'); } catch {}
+          later(() => { try { if (ui.getOpenView?.('DungeonLevelView') === view) view.close?.(); } catch {} }, 500);
+        }, 160);
+      }
+      return;
     }
+    dung.status = reason || 'Chờ phó bản khả dụng';
+    dung.cooldownUntil = now + 1500;
   };
 
   // AUTO THÁP VÕ HỒN (dungeon type 11 = Fate): leo tầng max_level hiện tại
@@ -2746,7 +3045,8 @@ main{touch-action:pan-y}
     const now = Date.now();
     if (now < fate.cooldownUntil) return;
     if (fate.pending) {
-      if (now - fate.pending.at > 1600) { fate.autoSig = ''; fate.pending = null; fate.cooldownUntil = now + 900; return; } else return;
+      const wait = fate.pending.bulk ? 5000 : 1600;
+      if (now - fate.pending.at > wait) { fate.autoSig = ''; fate.pending = null; fate.cooldownUntil = now + 900; return; } else return;
     }
     if (now - fate.lastReq > (fate.known ? 12000 : 4000)) {
       fate.lastReq = now;
@@ -2774,11 +3074,11 @@ main{touch-action:pan-y}
     let type = 0;
     if (mode === '10') { if (cnt >= 10) type = 10; }
     else if (mode === '1') { if (cnt >= 1) type = 1; }
-    else { if (cnt >= 10) type = 10; else if (cnt >= 1) type = 1; }
+    else { if (cnt >= 1) type = Math.min(999, cnt); }
     if (!type) return;
-    fate.pending = { type: 'pray', at: now };
+    fate.pending = { type: 'pray', at: now, bulk: type > 10 };
     fate.lastPrayAt = now;
-    fate.cooldownUntil = now + 420;
+    fate.cooldownUntil = now + (type > 10 ? 700 : 420);
     try { nm.send('fate.fate_pray_c2s', { type }); } catch { fate.pending = null; }
   };
 
@@ -3097,12 +3397,32 @@ main{touch-action:pan-y}
     }
     equip.cooldownUntil = now + 350;
   }
+  // Nâng số đèn mỗi lượt của auto roll lên mức mới (x500) nếu game hỗ trợ
+  let lampMultiTried = false;
+  function ensureLampMulti() {
+    if (lampMultiTried) return;
+    lampMultiTried = true;
+    if (!window.LampBundles || !window.System?.import) return;
+    try {
+      Promise.resolve(window.System.import('chunks:///_virtual/EquipModel.ts')).then(mod => {
+        try {
+          const Cls = mod?.EquipModel || mod?.default;
+          if (!Cls) return;
+          const model = typeof window.IS === 'function' ? window.IS(Cls) : null;
+          if (model && typeof model.getSelectAutoMultiNum === 'function' && typeof model.setSelectAutoMultiNum === 'function') {
+            if ((Number(model.getSelectAutoMultiNum()) || 0) < 500) model.setSelectAutoMultiNum(500);
+          }
+        } catch {}
+      }).catch(() => {});
+    } catch {}
+  }
   // Chạy ngầm khi bật Tự mặc đồ: nếu auto roll đèn của game ngừng thì vào bật lại
   function ensureLampRolling(now) {
     if (!state.autoEquip || state.paused || !online || !canSend()) {
       if (equip.lamp) { equip.lamp.lastOpenAt = 0; equip.lamp.lastTry = 0; }
       return;
     }
+    ensureLampMulti();
     const ui = window.uiMgr;
     if (!ui || typeof ui.openView !== 'function') return;
     if (!ui.getOpenView?.('MainView')) return;
@@ -3596,7 +3916,7 @@ main{touch-action:pan-y}
       if (enabled(key) && state.lessFx) window.uiMgr?.getOpenView?.(name)?.close?.();
     },120);
   }
-  const caches = [bag,resCounts,drawBlocked,coll,mine,sci,farm,dung,tower,relic,furn,path,pray,fate,equip,player,levels,rewards];
+  const caches = [bag,resCounts,drawBlocked,coll,mine,sci,farm,dung,tower,relic,furn,path,pray,fate,equip,player,levels,rewards,guard];
   const clean = JSON.stringify(caches);
   function resetData() {
     clearDelayed();
@@ -3641,6 +3961,7 @@ main{touch-action:pan-y}
     ['autoFate',autoFateTick,()=>fate.cooldownUntil],
     ['autoFateLevel',autoFateLevelTick,()=>fate.levelCooldown],
     ['autoFateFusion',autoFateFusionTick,()=>fate.fusionCooldown],
+    ['autoGuardian',autoGuardianTick,()=>guard.cooldownUntil],
     ['autoEquip',autoEquipTick,()=>equip.cooldownUntil]
   ];
   let active = [], taskTimer, pollTimer;
@@ -3717,6 +4038,28 @@ main{touch-action:pan-y}
       if (key === 'autoSciSpeed' && !state.autoSciSpeed) state.useGems = $('useGems').checked = false;
       if (key === 'autoFate' || key === 'fateDismantle' || key === 'fateDType') fate.autoSig = '';
       if (key === 'autoFateLevel' || key === 'autoFateFusion') { fate.infoReq = 0; fate.levelPending = null; fate.fusionPending = null; fate.fusionChoice = null; }
+      if (key === 'autoDungeon') {
+        dung.pending = null; dung.blocked = {}; dung.enterBlocked = {}; dung.lastReq = 0; dung.lastEnterAt = 0;
+        dung.cooldownUntil = 0; dung.claimUntil = 0; dung.soloReq = 0; dung.status = state.autoDungeon ? 'Đang chuẩn bị' : '';
+        if (state.autoDungeon) {
+          try { window.netManager.send('dungeon.dungeon_list_c2s', {}); } catch {}
+          if ((Number(state.dungeonType) || 0) === 57 || !Number(state.dungeonType)) {
+            try { window.netManager.send('dungeon.dungeon_league_hard_info_c2s', {}); } catch {}
+          }
+          requestBag();
+        }
+      }
+      if (key === 'autoGuardian') {
+        guard.pending = null; guard.listReq = 0; guard.formReq = 0; guard.cooldownUntil = 0; guard.blocked = {};
+        guard.status = state.autoGuardian ? 'Đang chuẩn bị' : '';
+        if (state.autoGuardian) {
+          try {
+            window.netManager.send('angel.angel_list_c2s', {});
+            window.netManager.send('angel.angel_star_array_c2s', {});
+          } catch {}
+          requestBag();
+        }
+      }
       if (key === 'apiMode') syncCode();
       if (flags.includes(key)) {
         if (key === 'autoClaim') resetClaims();
