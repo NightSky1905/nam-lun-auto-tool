@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nấm Lùn · Lite
 // @namespace    mush.redeem.lite
-// @version      2.10.0
+// @version      2.12.0
 // @description  Tự động hóa, tốc độ trận, chỉ số chiến đấu và đồ họa nhẹ cho Nấm Lùn.
 // @updateURL    https://raw.githubusercontent.com/NightSky1905/nam-lun-auto-tool/main/Nam-Lun-Lite.user.js
 // @downloadURL  https://raw.githubusercontent.com/NightSky1905/nam-lun-auto-tool/main/Nam-Lun-Lite.user.js
@@ -58,9 +58,10 @@
     maxCycles: number(saved.maxCycles, 1, 1, 100),
     apiMode: saved.apiMode !== false, coords: saved.coords || {},
     farmSeed: [101,102,103,105,106,107].includes(+saved.farmSeed) ? +saved.farmSeed : 0,
+    dungeonType: number(saved.dungeonType, 0, 0, 9999),
     fateMode: ['1','10'].includes(saved.fateMode) ? saved.fateMode : 'auto',
     fateDType: number(saved.fateDType, 1, 1, 3), fateDismantle: saved.fateDismantle === true,
-    pathKeep: list('pathKeep'), prayKeep: list('prayKeep'),
+    pathKeep: list('pathKeep'), pathQuality: number(saved.pathQuality, 6, 1, 6), prayKeep: list('prayKeep'),
     fateKeep: (() => { const a = saved.fateKeep ?? old.fateKeep; return Array.isArray(a) ? [...new Set(a.map(String).filter(Boolean))] : []; })(),
     profile: ['lite','original'].includes(saved.profile) ? saved.profile : 'minimum',
     dimBattle: saved.dimBattle !== false, lessFx: saved.lessFx !== false,
@@ -217,6 +218,7 @@ main{touch-action:pan-y}
               <p id="claimInfo" hidden></p><p id="equipInfo" hidden></p><p id="upgradeInfo" hidden></p>
             </div>
             <div id="farmOptions">${row('farmSeed','Hạt giống',[[0,'Tự chọn'],...[101,102,103,105,106,107].map(id=>[id,'Hạt '+id])])}</div>
+            <div id="dungeonOptions">${row('dungeonType','Phó bản',[[0,'Tất cả'],[2,'Tập Kích Kẻ Trộm Đèn Thần'],[3,'Khiêu Chiến Hang Rồng Băng'],[9,'Tháp Thời Gian Hỗn Loạn'],[22,'Khám Phá Thần Điện Hỏa Diệm'],[57,'Đánh Dẹp U Linh Giả Tưởng']])}</div>
             <div id="gems">${toggle(['useGems','Dùng kim cương khi hết vật phẩm (phiên này)'])}</div>
           </section>
           <section id="buff" hidden>
@@ -232,6 +234,7 @@ main{touch-action:pan-y}
             <p>Chọn buff Võ Hồn muốn giữ khi chế. Khi ghép ra buff mới, script ưu tiên giữ buff có trong danh sách; cùng danh sách thì chọn phẩm chất cao hơn.</p>
             <input type="search" id="fateKeepQuery" aria-label="Tìm buff Võ Hồn" placeholder="Tìm buff Võ Hồn…">
             <div class="buffs" id="fateKeep">Đang chờ dữ liệu game…</div>
+            ${row('pathQuality','Phẩm chất tối thiểu (ngăn cản)',[[1,'Cấp 1'],[2,'Cấp 2'],[3,'Cấp 3'],[4,'Cấp 4'],[5,'Cấp 5'],[6,'Cấp 6']])}
             ${[['pathKeep','Con đường sinh mệnh'],['prayKeep','Cầu nguyện']].map(([id,l])=>`
               <h2>${l} <span id="${id}Count"></span></h2>
               <input type="search" id="${id}Query" aria-label="Tìm buff ${l}" placeholder="Tìm thuộc tính…">
@@ -316,6 +319,43 @@ main{touch-action:pan-y}
   observer.observe(panel);
   on($('min'),'click',()=>{ cancelPick(); setMini(!state.minimized); save(); });
   on(window,'pagehide',flush);
+  // Tự ẩn tool khi chụp ảnh / chụp màn hình / game ẩn UI
+  let shotHideUntil = 0, toolBlurred = false;
+  function updateToolHidden() {
+    let hide = document.hidden || toolBlurred || Date.now() < shotHideUntil;
+    try { const mv = window.uiMgr?.getOpenView?.('MainView'); if (mv && mv.hideUI) hide = true; } catch {}
+    const vis = hide ? 'hidden' : '';
+    if (panel.style.visibility !== vis) panel.style.visibility = vis;
+    const st = $('stage');
+    if (st && st.style.visibility !== vis) st.style.visibility = vis;
+  }
+  const hideForShot = (ms=1200) => {
+    shotHideUntil = Math.max(shotHideUntil, Date.now()+ms);
+    updateToolHidden();
+    setTimeout(updateToolHidden, ms + 80);
+  };
+  on(window,'blur',()=>{ toolBlurred = true; updateToolHidden(); });
+  on(window,'focus',()=>{ toolBlurred = false; updateToolHidden(); });
+  on(document,'visibilitychange',updateToolHidden);
+  on(window,'keydown',e=>{
+    const k = String(e.key || '');
+    if (k === 'PrintScreen' || ((e.ctrlKey || e.metaKey) && e.shiftKey && (k === 's' || k === 'S'))) hideForShot(2000);
+  });
+  on(window,'beforeprint',()=>{ shotHideUntil = Date.now()+5000; updateToolHidden(); });
+  on(window,'afterprint',()=>{ shotHideUntil = 0; updateToolHidden(); });
+  try {
+    for (const proto of [HTMLCanvasElement.prototype, window.OffscreenCanvas?.prototype].filter(Boolean)) {
+      for (const method of ['toDataURL','toBlob']) {
+        const orig = proto[method];
+        if (typeof orig !== 'function') continue;
+        proto[method] = function(...args) {
+          hideForShot(500);
+          try { return orig.apply(this, args); }
+          finally { setTimeout(updateToolHidden, 80); }
+        };
+      }
+    }
+  } catch {}
   for (const type of ['keydown','keyup','keypress','pointerdown','mousedown','wheel']) {
     on(root,type,e=>{ if (e.key !== 'F8' && e.key !== 'Escape') e.stopPropagation(); });
   }
@@ -1006,7 +1046,13 @@ main{touch-action:pan-y}
           };
         }
       }
-      tab[pi.path_id] = { id: pi.id, tab_id: pi.tab_id, path_id: pi.path_id, nodes: Object.keys(nodes).length ? nodes : prev.nodes };
+      tab[pi.path_id] = {
+        id: pi.id, tab_id: pi.tab_id, path_id: pi.path_id,
+        nodes: Object.keys(nodes).length ? nodes : prev.nodes,
+        auto: Array.isArray(pi.auto_interception)
+          ? pi.auto_interception.map(x => ({ k: Number(x?.k) || 0, v: Number(x?.v) || 0 }))
+          : (prev.auto || [])
+      };
     };
     const applyPathUnlock = (list) => {
       if (!Array.isArray(list)) return;
@@ -1036,7 +1082,7 @@ main{touch-action:pan-y}
     onPathReplaceS2C = (msg) => { try { if (msg && msg.path_info) applyPathInfo(msg.path_info); path.pending = null; path.cooldownUntil = Date.now() + 250; } catch {} };
     onPathLockS2C = (msg) => { try { if (msg && msg.path_info) applyPathInfo(msg.path_info); path.pending = null; path.cooldownUntil = Date.now() + 180; } catch {} };
     onPathUsePlanS2C = (msg) => { try { if (msg && msg.id != null) path.usePlan = Number(msg.id) || path.usePlan; } catch {} };
-    onPathAutoS2C = (msg) => { try { if (msg && msg.path_info) applyPathInfo(msg.path_info); } catch {} };
+    onPathAutoS2C = (msg) => { try { if (msg && msg.path_info) applyPathInfo(msg.path_info); path.pending = null; path.cooldownUntil = Date.now() + 150; } catch {} };
     // ----- Cầu nguyện (Tượng) -----
     onStatueInfoS2C = (msg) => {
       try { if (msg && Array.isArray(msg.tab_list)) { pray.info = msg; pray.pending = null; pray.cooldownUntil = Date.now() + 200; } } catch {}
@@ -2096,6 +2142,25 @@ main{touch-action:pan-y}
       }
       if (nodes.length !== openSlots.length || !nodes.length) continue;
       if (nodes.some(n => n.entry_id && !pathAffix(n.entry_id))) continue;
+      // Đồng bộ bảng "Tự Động Ngăn Cản" lên server theo buff giữ + phẩm chất tối thiểu
+      const keepAttrs = [...keep].slice(0, 5);
+      const minQ = Math.max(1, Math.min(6, Number(state.pathQuality) || 6));
+      const wantAuto = [{ k: 1, v: minQ }];
+      for (let j = 0; j < 5; j++) wantAuto.push({ k: j + 2, v: Number(keepAttrs[j]) || 0 });
+      const curAuto = Array.isArray(trunk.auto) ? trunk.auto : [];
+      const sameAuto = curAuto.length === 6 && wantAuto.every((x, i) =>
+        Number(curAuto[i]?.k) === x.k && Number(curAuto[i]?.v) === x.v);
+      if (!sameAuto) {
+        trunk.auto = wantAuto;
+        path.pending = { type: "auto", at: now };
+        path.cooldownUntil = now + 200;
+        try {
+          nm.send("act2.act_path_auto_interception_c2s", {
+            tab_id: tabId, path_cfg_id: trunk.path_id, path_id: trunk.id, auto_interception: wantAuto
+          });
+        } catch { path.pending = null; }
+        return;
+      }
       const cur = nodes.map(n => scoreOf(trunk, n, "entry_id", "entry_val"));
       const cand = nodes.map(n => scoreOf(trunk, n, "new_entry_id", "new_val"));
       const allDesired = cur.every(c => c && c.desired);
@@ -2595,9 +2660,10 @@ main{touch-action:pan-y}
     }
     if (now - bag.lastReq > 4000) requestBag();
     // Ưu tiên phó bản có tầng cao nhất trước
+    const wantedType = Number(state.dungeonType) || 0;
     const types = Object.values(dung.list)
       .map(d => Number(d?.type))
-      .filter(t => DUNG_TYPES.includes(t) && dung.list[t])
+      .filter(t => DUNG_TYPES.includes(t) && dung.list[t] && (!wantedType || t === wantedType))
       .sort((a, b) => (Number(dung.list[b]?.max_level)||0) - (Number(dung.list[a]?.max_level)||0));
     for (let i = 0; i < types.length; i++) {
       const type = types[i];
@@ -3606,6 +3672,7 @@ main{touch-action:pan-y}
     $('connection').classList.toggle('online',online && !state.paused);
     text($('pause'),state.paused ? 'Tiếp tục' : 'Tạm dừng');
     $('farmOptions').hidden = !state.autoFarm;
+    $('dungeonOptions').hidden = !state.autoDungeon;
     $('gems').hidden = !state.autoSciSpeed;
     $('fateDType').disabled = !state.fateDismantle;
     for (const b of all('[data-profile]')) b.setAttribute('aria-pressed',String(b.dataset.profile===state.profile));
@@ -3627,6 +3694,7 @@ main{touch-action:pan-y}
     try { ensureLampRolling(Date.now()); } catch (e) { report('Auto roll đèn',e); }
     try { battleStatus(); } catch (e) { report('Chỉ số',e); }
     try { visuals(); } catch (e) { report('Đồ họa',e); }
+    try { updateToolHidden(); } catch {}
     try { refreshLists(); } catch (e) { report('Danh sách',e); }
     pollTimer = setTimeout(poll,document.hidden ? 1000 : !netBound ? (performance.now() < 30000 ? 160 : 1000) : state.dimBattle ? 350 : 900);
   }
