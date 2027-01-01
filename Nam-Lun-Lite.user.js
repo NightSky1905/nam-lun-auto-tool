@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nấm Lùn · Lite
 // @namespace    mush.redeem.lite
-// @version      2.15.0
+// @version      2.16.0
 // @description  Tự động hóa, tốc độ trận, chỉ số chiến đấu và đồ họa nhẹ cho Nấm Lùn.
 // @updateURL    https://raw.githubusercontent.com/NightSky1905/nam-lun-auto-tool/main/Nam-Lun-Lite.user.js
 // @downloadURL  https://raw.githubusercontent.com/NightSky1905/nam-lun-auto-tool/main/Nam-Lun-Lite.user.js
@@ -46,7 +46,7 @@
   const groups = [
     ['Hằng ngày', [['autoClaim','Nhận tất cả'],['autoEquip','Tự mặc đồ'],['autoMine','Đào mỏ'],['autoFarm','Trồng trọt'],['autoDungeon','Phó bản']]],
     ['Nâng cấp', [['autoSkills','Kỹ năng'],['autoPets','Thú cưng'],['autoPetTalent','Thiên phú đồng hành'],['autoLamp','Đèn thần'],['autoMount','Thú cưỡi'],['autoMountTalent','Talent thú cưỡi'],['autoParkingMount','Tân trang thú cưỡi'],['autoArtifact','Thần khí'],['autoTitle','Danh hiệu'],['autoEnhance','Thư viện'],['autoRelic','Di vật'],['autoScience','Nghiên cứu'],['autoFurnace','Lò ma pháp'],['autoStarTower','Tháp Sao'],['autoBadge','Huy hiệu'],['autoGuardian','Thủ hộ linh'],['autoWing','Đeo lưng']]],
-    ['Tiện ích', [['autoSciSpeed','Tăng tốc nghiên cứu'],['autoDrawSkill','Triệu hồi kỹ năng'],['autoDrawPet','Triệu hồi thú cưng'],['autoPath','Con đường'],['autoPray','Cầu nguyện'],['autoFlyNurture','Bồi dưỡng thú bay']]]
+    ['Tiện ích', [['autoSciSpeed','Tăng tốc nghiên cứu'],['autoDrawSkill','Triệu hồi kỹ năng'],['autoDrawPet','Triệu hồi thú cưng'],['autoPath','Con đường'],['autoPray','Cầu nguyện'],['autoFlyNurture','Bồi dưỡng thú bay'],['autoArtifactGem','Kiếm phụ ma']]]
   ];
   const fateGroup = [['autoFate','Triệu hồi Võ Hồn'],['autoFateTower','Leo tháp'],['autoFateLevel','Nâng cấp Võ Hồn đang trang bị'],['autoFateFusion','Tự chế Võ Hồn hồng']];
   const flags = [...groups.flatMap(g => g[1]), ...fateGroup].map(row => row[0]);
@@ -62,6 +62,8 @@
     fateMode: ['1','10'].includes(saved.fateMode) ? saved.fateMode : 'auto',
     fateDType: number(saved.fateDType, 1, 1, 3), fateDismantle: saved.fateDismantle === true,
     pathKeep: list('pathKeep'), pathQuality: number(saved.pathQuality, 6, 1, 6), prayKeep: list('prayKeep'), flyBuffKeep: list('flyBuffKeep'),
+    prayTab: number(saved.prayTab, 0, 0, 10), prayRarity: number(saved.prayRarity, 0, 0, 9),
+    gemKeep: list('gemKeep'), gemQuality: number(saved.gemQuality, 8, 3, 8),
     fateKeep: (() => { const a = saved.fateKeep ?? old.fateKeep; return Array.isArray(a) ? [...new Set(a.map(String).filter(Boolean))] : []; })(),
     profile: ['lite','original'].includes(saved.profile) ? saved.profile : 'minimum',
     dimBattle: saved.dimBattle !== false, lessFx: saved.lessFx !== false,
@@ -104,7 +106,7 @@
   const save = () => { clearTimeout(saveId); saveId = setTimeout(flush, 180); };
   const toggle = ([key,label]) => `<label class="switch"><span>${label}</span><input id="${key}" type="checkbox" role="switch"></label>`;
   const row = (key, label, options) => `<label class="row">${label}<select id="${key}">${options.map(([v,l])=>`<option value="${v}">${l}</option>`).join('')}</select></label>`;
-  const tabs = [['auto','Tự động'],['buff','Giữ buff'],['fate','Võ Hồn'],['code','Mã quà'],['video','Đồ họa']];
+  const tabs = [['auto','Tự động'],['buff','Giữ buff'],['fate','Võ Hồn'],['video','Đồ họa']];
   const icon = d => `<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="${d}"/></svg>`;
   shadow.innerHTML = `<style>:host{all:initial;--surface:#192321;--deep:#121b19;--rule:#35443f;--ink:#f2f4ec;--quiet:#b3c4bc;--accent:#a5e3bb;--warm:#ffbd90;font:14px/1.42 "Segoe UI",system-ui,sans-serif;color:var(--ink);color-scheme:dark}
 *,*::before,*::after{box-sizing:border-box}
@@ -197,12 +199,6 @@ main{touch-action:pan-y}
         <nav aria-label="Công cụ">${tabs.map(([id,l])=>`<button data-page="${id}" aria-controls="${id}">${l}</button>`).join('')}</nav>
         <main>
           <section id="auto">
-            <div class="battleRow">
-              <button id="battleSpeed" title="Mở chức năng tăng tốc của game">Tăng tốc <b id="speedValue">—</b></button>
-              <span>Công <b id="attackValue">—</b></span>
-              <span>HP <b id="hpValue">—</b></span>
-            </div>
-            <p id="speedNote" role="status" hidden></p>
             <h2>Hệ số chiến đấu <span>nhân chỉ số</span></h2>
             <div class="times">
               <label>Tốc độ<input type="number" id="speedMult" min="0.1" max="50" step="0.5"></label>
@@ -215,7 +211,7 @@ main{touch-action:pan-y}
             </div>
             ${groups.map(([name,items])=>`<h2>${name}</h2><div class="grid">${items.map(toggle).join('')}</div>`).join('')}
             <div class="feedback" role="status">
-              <p id="claimInfo" hidden></p><p id="equipInfo" hidden></p><p id="upgradeInfo" hidden></p><p id="dungeonInfo" hidden></p><p id="guardianInfo" hidden></p><p id="wingInfo" hidden></p><p id="flyInfo" hidden></p><p id="parkInfo" hidden></p>
+              <p id="claimInfo" hidden></p><p id="equipInfo" hidden></p><p id="upgradeInfo" hidden></p><p id="dungeonInfo" hidden></p><p id="guardianInfo" hidden></p><p id="wingInfo" hidden></p><p id="flyInfo" hidden></p><p id="parkInfo" hidden></p><p id="prayInfo" hidden></p><p id="gemInfo" hidden></p>
             </div>
             <div id="farmOptions">${row('farmSeed','Hạt giống',[[0,'Tự chọn'],...[101,102,103,105,106,107].map(id=>[id,'Hạt '+id])])}</div>
             <div id="dungeonOptions">${row('dungeonType','Phó bản',[[0,'Tất cả'],[2,'Tập Kích Kẻ Trộm Đèn Thần'],[3,'Khiêu Chiến Hang Rồng Băng'],[9,'Tháp Thời Gian Hỗn Loạn'],[22,'Khám Phá Thần Điện Hỏa Diệm'],[57,'Đánh Dẹp U Linh Giả Tưởng']])}</div>
@@ -231,13 +227,21 @@ main{touch-action:pan-y}
             <p id="keepNote" role="status">Chỉ thêm thuộc tính có trong dữ liệu game. Các lựa chọn cũ vẫn được giữ.</p>
             <p>Chọn thuộc tính muốn giữ, rồi bật Con đường hoặc Cầu nguyện ở mục Tự động. Quay lại sẽ tốn nguyên liệu và có thể đổi các dòng chưa khóa.</p>
             <h2>Buff thú cưng bay <span id="flyBuffKeepCount"></span></h2>
-            <p>Chọn buff muốn tìm. Tự bồi dưỡng sẽ ưu tiên ghép cặp thú có buff này và dừng khi nở ra thú mang buff.</p>
+            <p>Chọn các dòng buff muốn có đủ trên một thú. Tự bồi dưỡng ghép cặp theo buff và dừng khi thú nở có đủ các dòng đã chọn. Tối đa 4 dòng; các dòng xung đột sẽ báo lỗi.</p>
             <input type="search" id="flyBuffKeepQuery" aria-label="Tìm buff thú bay" placeholder="Tìm buff thú bay…">
             <div class="buffs" id="flyBuffKeep">Đang chờ dữ liệu game…</div>
+            <p id="flyBuffNote" role="status"></p>
             <h2>Chế Võ Hồn <span id="fateKeepCount"></span></h2>
             <p>Chọn buff Võ Hồn muốn giữ khi chế. Khi ghép ra buff mới, script ưu tiên giữ buff có trong danh sách; cùng danh sách thì chọn phẩm chất cao hơn.</p>
             <input type="search" id="fateKeepQuery" aria-label="Tìm buff Võ Hồn" placeholder="Tìm buff Võ Hồn…">
             <div class="buffs" id="fateKeep">Đang chờ dữ liệu game…</div>
+            <h2>Buff phụ ma <span id="gemKeepCount"></span></h2>
+            <p>Chọn thuộc tính phụ ma muốn giữ khi tự kiếm phụ ma ở phó bản. Phụ ma dưới rarity tối thiểu sẽ tự phân tách.</p>
+            <input type="search" id="gemKeepQuery" aria-label="Tìm buff phụ ma" placeholder="Tìm thuộc tính phụ ma…">
+            <div class="buffs" id="gemKeep">Đang chờ dữ liệu game…</div>
+            ${row('gemQuality','Rarity tối thiểu giữ phụ ma',[[8,'Bất Diệt'],[7,'Huyền Thoại'],[6,'Sử Thi'],[5,'Trác Việt'],[4,'Hiếm Có'],[3,'Tinh Xảo']])}
+            ${row('prayTab','Phương án cầu nguyện',[[0,'Theo game đang chọn'],...[1,2,3,4,5,6,7,8,9,10].map(n=>[n,'Phương án '+n])])}
+            ${row('prayRarity','Rarity tối thiểu (cầu nguyện)',[[0,'Không yêu cầu'],[9,'SSS+ (Siêu Việt)'],[8,'SSS (Bất Diệt)'],[7,'SS (Huyền Thoại)'],[6,'S (Sử Thi)'],[5,'A (Trác Việt)'],[4,'B (Hiếm Có)'],[3,'C (Tinh Xảo)']])}
             ${row('pathQuality','Phẩm chất tối thiểu (ngăn cản)',[[1,'Cấp 1'],[2,'Cấp 2'],[3,'Cấp 3'],[4,'Cấp 4'],[5,'Cấp 5'],[6,'Cấp 6']])}
             ${[['pathKeep','Con đường sinh mệnh'],['prayKeep','Cầu nguyện']].map(([id,l])=>`
               <h2>${l} <span id="${id}Count"></span></h2>
@@ -660,7 +664,9 @@ main{touch-action:pan-y}
   // Con đường sinh mệnh (act2.act_path_*)
   const path = { usePlan: 1, plans: {}, unlock: {}, pending: null, cooldownUntil: 0, lastReq: 0, autoSynced: {} };
   // Cầu nguyện / Tượng (home.home_farm_statue_*)
-  const pray = { info: null, pending: null, lastReq: 0, cooldownUntil: 0 };
+  const pray = { info: null, pending: null, lastReq: 0, cooldownUntil: 0, opt: null, selected: 0, status: '' };
+  // Phụ ma thần khí (artifact_gem.*)
+  const gem = { list: {}, tabs: {}, equipped: {}, loaded: false, lastReq: 0, pending: null, cooldownUntil: 0, blocked: {}, found: {}, ok: 0, status: '' };
   // Võ Hồn (fate.*): cầu nguyện + phân tách + nâng cấp/chế
   const fate = { prayPoint: 0, isAuto: 0, dimType: 1, known: false, pending: null, lastReq: 0, cooldownUntil: 0, autoSig: '', items: {}, pos: {}, infoLoaded: false, infoReq: 0, levelPending: null, levelCooldown: 0, levelBlocked: {}, fusionPending: null, fusionCooldown: 0, fusionBlocked: {}, fusionChoice: null };
   // Tự mặc đồ (equip.*)
@@ -1126,25 +1132,33 @@ main{touch-action:pan-y}
     };
     // ----- Cầu nguyện (Tượng) -----
     onStatueInfoS2C = (msg) => {
-      try { if (msg && Array.isArray(msg.tab_list)) { pray.info = msg; pray.pending = null; pray.cooldownUntil = Date.now() + 200; } } catch {}
+      try {
+        if (msg && Array.isArray(msg.tab_list)) {
+          pray.info = msg;
+          if (msg.show_tab != null) pray.selected = Number(msg.show_tab) || pray.selected;
+          pray.pending = null;
+          pray.cooldownUntil = Date.now() + 120;
+        }
+      } catch {}
     };
     onStatueLockS2C = (msg) => {
       try {
         const a = msg && msg.attr;
-        const tab = Number(msg?.tab ?? pray.pending?.tab ?? pray.info?.tab ?? 1);
+        const tab = Number(msg?.tab ?? pray.pending?.tab ?? pray.info?.show_tab ?? pray.info?.tab ?? 1);
         if (a && pray.info && Array.isArray(pray.info.tab_list)) {
           for (const t of pray.info.tab_list) {
             if (!t || Number(t.tab) !== tab || !Array.isArray(t.attr_list)) continue;
             for (let i = 0; i < t.attr_list.length; i++) {
               const e = t.attr_list[i];
-              if (e && e.pos === a.pos) t.attr_list[i] = a;
+              if (e && e.pos === a.pos) t.attr_list[i] = { ...e, ...a };
             }
           }
         }
         const p = pray.pending;
-        if (p?.type === 'lock' && p.tab === tab && p.pos === a?.pos && +a.is_lock === 1) {
+        const target = p && p.type === 'lock' ? Number(p.target) : 1;
+        if (p?.type === 'lock' && p.tab === tab && p.pos === a?.pos && Number(a.is_lock) === target) {
           pray.pending = null;
-          pray.cooldownUntil = Date.now() + 160;
+          pray.cooldownUntil = Date.now() + 80;
         }
       } catch {}
     };
@@ -1605,6 +1619,77 @@ main{touch-action:pan-y}
             park.cooldownUntil = Date.now() + 600;
           }
           park.pending = null;
+        } catch {}
+      });
+      // Phụ ma thần khí (artifact_gem.*)
+      const normGem = (g) => {
+        if (!g || g.id == null) return null;
+        const attrs = (arr) => Array.isArray(arr) ? arr.filter(x => x && x.k != null).map(x => ({ k: Number(x.k), v: Number(x.v) || 0 })) : [];
+        return {
+          id: Number(g.id), quality: Number(g.quality) || 0, lv: Number(g.lv) || 1, exp: Number(g.exp) || 0,
+          suit: Number(g.suit) || 0, is_lock: Number(g.is_lock) || 0, pos: Number(g.pos) || 0,
+          base_attr: attrs(g.base_attr), rand_attr: attrs(g.rand_attr)
+        };
+      };
+      const rebuildGemEquipped = () => {
+        gem.equipped = {};
+        for (const tab in gem.tabs) {
+          const pos = gem.tabs[tab] || {};
+          for (const k in pos) { const id = Number(pos[k]); if (id > 0) gem.equipped[id] = true; }
+        }
+      };
+      listen('artifact_gem.artifact_gem_info_s2c', msg => {
+        try {
+          if (!msg) return;
+          gem.tabs = {};
+          const list = Array.isArray(msg.tab_list) ? msg.tab_list : (msg.tab_list && typeof msg.tab_list === 'object' ? Object.values(msg.tab_list) : []);
+          for (const t of list) {
+            if (!t || t.tab == null) continue;
+            const pos = {};
+            for (const p of (t.pos_list || [])) if (p && p.k != null) pos[Number(p.k)] = Number(p.v) || 0;
+            gem.tabs[Number(t.tab)] = pos;
+          }
+          rebuildGemEquipped();
+          gem.list = {};
+          for (const g of (msg.gem_list || [])) { const ng = normGem(g); if (ng) gem.list[ng.id] = ng; }
+          gem.loaded = true;
+          gem.pending = null;
+          gem.cooldownUntil = Date.now() + 150;
+        } catch {}
+      });
+      listen('artifact_gem.artifact_gem_add_s2c', msg => {
+        try {
+          if (Array.isArray(msg?.gem_list)) for (const g of msg.gem_list) { const ng = normGem(g); if (ng) gem.list[ng.id] = ng; }
+          gem.loaded = true;
+        } catch {}
+      });
+      listen('artifact_gem.artifact_gem_split_s2c', msg => {
+        try {
+          for (const id of (msg?.cost_list || [])) delete gem.list[Number(id)];
+          gem.pending = null; gem.ok++; gem.cooldownUntil = Date.now() + 160;
+        } catch {}
+      });
+      listen('artifact_gem.artifact_gem_lock_s2c', msg => {
+        try { const ng = normGem(msg?.gem); if (ng) gem.list[ng.id] = ng; } catch {}
+      });
+      listen('artifact_gem.artifact_gem_up_s2c', msg => {
+        try {
+          const ng = normGem(msg?.gem_info);
+          if (ng) gem.list[ng.id] = ng;
+          for (const id of (msg?.cost_list || [])) delete gem.list[Number(id)];
+          gem.pending = null; gem.cooldownUntil = Date.now() + 150;
+        } catch {}
+      });
+      listen('artifact_gem.artifact_gem_sub_s2c', msg => {
+        try { const ng = normGem(msg?.gem_info); if (ng) gem.list[ng.id] = ng; } catch {}
+      });
+      listen('artifact_gem.artifact_gem_wear_s2c', msg => {
+        try {
+          if (!msg || msg.tab == null || msg.pos_id == null) return;
+          const tab = Number(msg.tab);
+          gem.tabs[tab] ||= {};
+          gem.tabs[tab][Number(msg.pos_id)] = Number(msg.gem_id) || 0;
+          rebuildGemEquipped();
         } catch {}
       });
       listen('relic.relic_info_s2c', onRelicInfoS2C);
@@ -2251,11 +2336,13 @@ main{touch-action:pan-y}
     line('claimInfo',state.autoClaim,`Thưởng · Đã nhận ${claim.ok} lượt${Object.keys(claim.pending).length ? ' · Chờ xác nhận' : ''}`);
     line('equipInfo',state.autoEquip,`Trang bị · Đã mặc ${equip.ok || 0} món · ${equip.pending?'Chờ xác nhận':equip.note || (!equip.tabReady || !equip.loaded || !ownRoleId?'Chờ dữ liệu':`Bộ ${equip.tab}`)}`);
     line('upgradeInfo',upgrades.some(enabled),`Nâng cấp · Đã xác nhận ${levels.ok+coll.ok} lượt`);
-    line('dungeonInfo',state.autoDungeon,`Phó bản · ${dung.status || 'Chờ dữ liệu'}${dung.ok ? ` · Thắng ${dung.ok}` : ''}`);
+    line('dungeonInfo',state.autoDungeon || state.autoArtifactGem,`Phó bản · ${dung.status || 'Chờ dữ liệu'}${dung.ok ? ` · Thắng ${dung.ok}` : ''}`);
     line('guardianInfo',state.autoGuardian,`Thủ hộ linh · ${guard.status || 'Chờ dữ liệu'}${guard.ok ? ` · Đã nâng ${guard.ok}` : ''}`);
     line('wingInfo',state.autoWing,`Đeo lưng · ${wing.status || 'Chờ dữ liệu'}${wing.ok ? ` · Đã nâng ${wing.ok}` : ''}`);
     line('flyInfo',state.autoFlyNurture,`Thú bay · ${fly.status || 'Chờ dữ liệu'}${fly.ok ? ` · Đã thu ${fly.ok}` : ''}`);
     line('parkInfo',state.autoParkingMount,`Tân trang thú cưỡi · ${park.status || 'Chờ dữ liệu'}${park.ok ? ` · Đã nâng ${park.ok}` : ''}`);
+    line('prayInfo',state.autoPray,`Cầu nguyện · ${pray.status || 'Chờ dữ liệu'}`);
+    line('gemInfo',state.autoArtifactGem,`Phụ ma · ${gem.status || 'Chờ dữ liệu'}${gem.ok ? ` · Đã bán ${gem.ok}` : ''}${Object.keys(gem.found || {}).length ? ` · Giữ ${Object.keys(gem.found).length}` : ''}`);
   }
 
   // AUTO RELIC (Di vật): relic.relic_info_c2s / relic_level_up_c2s {id}
@@ -2423,7 +2510,11 @@ main{touch-action:pan-y}
     }
     if (now - bag.lastReq > 4000) requestBag();
     const keep = new Set((state.pathKeep || []).map(Number));
-    const tabId = path.usePlan || 1;
+    let tabId = path.usePlan || 1;
+    try {
+      const pv = window.uiMgr?.getOpenView?.('PathInfoView');
+      if (pv && Number(pv.selectValue) > 0 && path.plans[Number(pv.selectValue)]) tabId = Number(pv.selectValue);
+    } catch {}
     const plan = path.plans[tabId];
     if (!plan) return;
     let maxQuality = 0;
@@ -2554,7 +2645,29 @@ main{touch-action:pan-y}
   // ============================================================
   // AUTO PRAY (Cầu nguyện / Tượng): giữ dòng đã khóa và thuộc tính đã chọn
   // ============================================================
-  // Cầu nguyện (Tượng): rarity cao nhất theo cấp + tối ưu % chỉ số buff
+  // Cầu nguyện (Tượng): theo phương án đang chọn, rarity tối thiểu, tối ưu % khi đủ 5 dòng giống nhau
+  const statueRatio = (attr, level) => {
+    try {
+      if (!attr || attr.attr_id == null) return 0;
+      const lvCfg = window.configStatue_level?.getDataByKey?.(Number(level) || 1);
+      const pro = lvCfg?.pro_quality || [];
+      let maxProduct = 1;
+      for (let i = pro.length - 1; i >= 0; i--) {
+        if (Number(pro[i]?.[1] || 0) > 0) { maxProduct = Number(pro[i][0]) || 1; break; }
+      }
+      const rows = (window.configStatue_attr?.getDatas?.() || []).filter(r => r && Number(r.attr_id) === Number(attr.attr_id));
+      let maxVal = 0, bestProd = -1;
+      for (const r of rows) {
+        const p = Number(r.product) || 0;
+        if (p <= maxProduct && p >= bestProd) {
+          bestProd = p;
+          maxVal = Number(r.value?.[1]) || 0;
+        }
+      }
+      if (!(maxVal > 0)) return 0;
+      return Math.min(100, Math.ceil(100 * (Number(attr.value) || 0) / maxVal));
+    } catch { return 0; }
+  };
   const autoPrayTick = () => {
     if (!state.autoPray || !canSend()) return;
     const nm = window.netManager;
@@ -2563,50 +2676,101 @@ main{touch-action:pan-y}
     if (pray.pending) {
       if (now - pray.pending.at > 4000) {
         pray.pending = null;
-        pray.info = null;
         pray.lastReq = 0;
         pray.cooldownUntil = now + 800;
       }
       return;
     }
-    if (!state.prayKeep.length) return;
-    if (now - pray.lastReq > 20000) {
+    if (!state.prayKeep.length) { pray.status = 'Chọn buff cầu nguyện'; return; }
+    if (now - pray.lastReq > 15000) {
       pray.lastReq = now;
       try { nm.send('home.home_farm_statue_info_c2s', {}); } catch {}
     }
     ensureRole(now);
     const info = pray.info;
     if (!info || !Array.isArray(info.tab_list)) return;
-    const tab = Number(info.tab) || 1;
+    const view = window.uiMgr?.getOpenView?.('StatueView');
+    if (view && Number(view.curTab) > 0) pray.selected = Number(view.curTab);
+    let tab = Number(state.prayTab) || 0;
+    if (!tab) tab = Number(pray.selected) || Number(info.show_tab) || Number(info.tab) || 1;
     const tinfo = info.tab_list.find((t) => t && Number(t.tab) === tab);
-    if (!tinfo || !Array.isArray(tinfo.attr_list)) return;
+    if (!tinfo || !Array.isArray(tinfo.attr_list)) { pray.status = `Chờ dữ liệu phương án ${tab}`; return; }
     const keep = new Set((state.prayKeep || []).map(Number));
+    const minQ = Number(state.prayRarity) || 0;
     const attrs = tinfo.attr_list;
     const valid = [];
-    let levelBlocked = false;
+    let blocked2 = false;
     for (const e of attrs) {
-      if (!e || e.pos == null || e.pos === -1) continue;
-      const il = Number(e.is_lock) || 0;
-      if (il >= 2) { levelBlocked = true; continue; } // level lock/blocked
+      if (!e || e.pos == null || Number(e.pos) <= 0) continue;
+      if ((Number(e.is_lock) || 0) >= 2) { blocked2 = true; continue; }
       valid.push(e);
     }
-    if (levelBlocked || !valid.length) return;
-    // Do not remove existing locks or roll away a requested attribute.
-    const desired = Object.fromEntries(valid.map(e=>[e.pos, +e.is_lock === 1 || keep.has(+e.attr_id)]));
+    if (!valid.length) return;
+    if (blocked2) { pray.status = `Phương án ${tab}: có dòng bị khóa cấp`; return; }
+    const good = e => keep.has(Number(e.attr_id)) && (Number(e.quality) || 0) >= minQ;
+    let opt = pray.opt;
+    if (opt && (opt.tab !== tab || !valid.some(e => Number(e.pos) === opt.pos))) { pray.opt = null; opt = null; }
+    if (opt) {
+      const cur = valid.find(e => Number(e.pos) === opt.pos);
+      if (cur && good(cur) && Number(cur.attr_id) === opt.attrId && Number(cur.quality) === opt.quality) {
+        const r = statueRatio(cur, info.level);
+        if (r > opt.ratio) {
+          pray.status = `Phương án ${tab}: đã tăng tỉ lệ ${r}%`;
+          pray.opt = null;
+          opt = null;
+        }
+      }
+    }
+    if (!opt) {
+      const allGood = valid.every(good);
+      if (allGood && valid.length >= 5) {
+        const first = valid[0];
+        const same = valid.every(e => Number(e.attr_id) === Number(first.attr_id) && Number(e.quality) === Number(first.quality));
+        if (same) {
+          let low = null, lowR = Infinity;
+          for (const e of valid) {
+            const r = statueRatio(e, info.level);
+            if (r < lowR) { lowR = r; low = e; }
+          }
+          if (low && lowR < 100) {
+            opt = { tab, pos: Number(low.pos), attrId: Number(low.attr_id), quality: Number(low.quality), ratio: lowR };
+            pray.opt = opt;
+          } else {
+            pray.status = `Phương án ${tab}: đã tối đa tỉ lệ`;
+            return;
+          }
+        }
+      }
+    }
+    const targetLock = new Map();
+    for (const e of valid) {
+      const pos = Number(e.pos);
+      if (opt) targetLock.set(pos, pos === opt.pos ? 0 : (good(e) ? 1 : 0));
+      else targetLock.set(pos, good(e) ? 1 : 0);
+    }
     let lockTarget = null;
     for (const e of valid) {
       const cur = Number(e.is_lock) === 1 ? 1 : 0;
-      const target = desired[e.pos] ? 1 : 0;
-      if (cur !== target) { lockTarget = { pos: e.pos, target }; break; }
+      const target = targetLock.get(Number(e.pos)) ? 1 : 0;
+      if (cur !== target) { lockTarget = { pos: Number(e.pos), target }; break; }
     }
     if (lockTarget) {
-      pray.pending = { type:'lock', tab, pos:lockTarget.pos, at:now };
-      pray.cooldownUntil = now + 160;
+      pray.pending = { type: 'lock', tab, pos: lockTarget.pos, target: lockTarget.target, at: now };
+      pray.cooldownUntil = now + 140;
+      pray.status = `${lockTarget.target ? 'Khóa' : 'Mở khóa'} dòng ${lockTarget.pos}`;
       try { nm.send('home.home_farm_statue_attr_lock_c2s', { tab, pos: lockTarget.pos }); }
       catch { pray.pending = null; }
       return;
     }
-    // 2) draw nếu còn slot chưa khóa & đủ phí
+    if (!opt) {
+      const allGood = valid.every(good);
+      if (allGood) {
+        const first = valid[0];
+        const same = valid.length >= 5 && valid.every(e => Number(e.attr_id) === Number(first.attr_id) && Number(e.quality) === Number(first.quality));
+        pray.status = same ? `Phương án ${tab}: đã tối đa tỉ lệ` : `Phương án ${tab}: đã đủ buff/rarity`;
+        return;
+      }
+    }
     let eligible = valid.length, locked = 0;
     for (const e of valid) if (Number(e.is_lock) === 1) locked++;
     if (locked >= eligible) return;
@@ -2616,9 +2780,10 @@ main{touch-action:pan-y}
       if (sp && Array.isArray(sp.spend)) cost = sp.spend;
     } catch {}
     const goods = Number(cost[0]), qty = Number(cost[1]);
-    if (goods !== 9 || !(qty > 0) || getCount(goods) < qty) return;
-    pray.pending = { type: 'draw', at: now };
-    pray.cooldownUntil = now + 700;
+    if (!(qty > 0) || getCount(goods) < qty) { pray.status = 'Hết nguyên liệu cầu nguyện'; return; }
+    pray.pending = { type: 'draw', tab, at: now };
+    pray.cooldownUntil = now + 650;
+    pray.status = opt ? `Phương án ${tab}: roll lại dòng ${opt.pos}` : `Phương án ${tab}: cầu nguyện`;
     try { nm.send('home.home_farm_statue_refresh_c2s', { tab }); }
     catch { pray.pending = null; }
   };
@@ -3272,6 +3437,30 @@ main{touch-action:pan-y}
   // ============================================================
   // AUTO BỒI DƯỠNG THÚ BAY: ghép cặp, lấy trứng, ấp, tìm buff
   // ============================================================
+  const flyBuffError = () => {
+    const ids = [...new Set((state.flyBuffKeep || []).map(Number).filter(Boolean))];
+    if (!ids.length) return '';
+    if (ids.length > 4) return `Tối đa 4 dòng buff trên 1 thú (đang chọn ${ids.length})`;
+    const table = window.configFly_entry;
+    const getCfg = id => { try { return table?.getDataByKeys?.('id', id, 'level', 1) || table?.getDataByKey?.(id) || null; } catch { return null; } };
+    const infos = ids.map(id => ({ id, cfg: getCfg(id) }));
+    for (let i = 0; i < infos.length; i++) for (let j = i + 1; j < infos.length; j++) {
+      const a = infos[i], b = infos[j];
+      const ca = Array.isArray(a.cfg?.conflict_entry) ? a.cfg.conflict_entry.map(Number) : [];
+      const cb = Array.isArray(b.cfg?.conflict_entry) ? b.cfg.conflict_entry.map(Number) : [];
+      if (ca.includes(b.id) || cb.includes(a.id)) {
+        return `Hai dòng không thể cùng có trên 1 thú: ${a.cfg?.name || a.id} + ${b.cfg?.name || b.id}`;
+      }
+    }
+    return '';
+  };
+  const updateFlyBuffNote = () => {
+    const node = $('flyBuffNote');
+    if (!node) return;
+    const err = flyBuffError();
+    const n = (state.flyBuffKeep || []).length;
+    node.textContent = err ? `Lỗi: ${err}` : (n ? `Đã chọn ${n} dòng; tối đa 4 dòng và không xung đột.` : 'Chưa chọn buff.');
+  };
   const autoFlyTick = () => {
     if (!state.autoFlyNurture || !canSend()) return;
     const nm = window.netManager, now = Date.now();
@@ -3293,16 +3482,24 @@ main{touch-action:pan-y}
     if (!fly.loaded.base) { fly.status = 'Chờ dữ liệu căn cứ'; fly.cooldownUntil = now + 500; return; }
     const desired = new Set((state.flyBuffKeep || []).map(Number));
     if (!desired.size) { fly.status = 'Chọn buff thú bay cần tìm'; fly.cooldownUntil = now + 1000; return; }
+    const buffErr = flyBuffError();
+    if (buffErr) { fly.status = 'Lỗi: ' + buffErr; fly.cooldownUntil = now + 1000; return; }
+    const entrySet = p => new Set((Array.isArray(p?.entry_list) ? p.entry_list : []).map(e => Number(e?.k)));
+    const hasAllDesired = (p) => {
+      const s = entrySet(p);
+      for (const id of desired) if (!s.has(id)) return false;
+      return true;
+    };
     if (fly.hatchPending.length) {
       for (const id of [...fly.hatchPending]) {
         const pet = fly.pets[id];
         if (!pet) continue;
         fly.hatchPending = fly.hatchPending.filter(x => x !== id);
-        if (desired.size && Array.isArray(pet.entry_list) && pet.entry_list.some(e => desired.has(Number(e.k)))) {
+        if (hasAllDesired(pet)) {
           const cfg = window.configFly?.getDataByKey?.(pet.config_id);
           fly.found = cfg?.name || ('#' + pet.config_id);
           fly.done = true;
-          fly.status = `Đã ra thú có buff: ${fly.found}`;
+          fly.status = `Đã ra thú đủ buff: ${fly.found}`;
           fly.cooldownUntil = now + 1000;
           return;
         }
@@ -3347,23 +3544,32 @@ main{touch-action:pan-y}
     const freeHome = homes.find(h => h && Number(h.state) === 0 && !(h.fly_b && h.fly_b.id) && !(h.fly_a && h.fly_a.id));
     if (!freeHome) { fly.status = 'Đang chờ căn cứ rảnh'; fly.cooldownUntil = now + 800; return; }
     const pets = Object.values(fly.pets).filter(p => p && p.id != null && !busy.has(p.id) && p.config_id != null);
-    const hasBuff = p => Array.isArray(p.entry_list) && p.entry_list.some(e => desired.has(Number(e.k)));
+    const buffCount = p => { const s = entrySet(p); let n = 0; for (const id of desired) if (s.has(id)) n++; return n; };
+    const unionCovers = (a, b) => {
+      const s = new Set([...entrySet(a), ...entrySet(b)]);
+      for (const id of desired) if (!s.has(id)) return false;
+      return true;
+    };
     const typeOf = p => { try { return Number(window.configFly?.getDataByKey?.(p.config_id)?.type); } catch { return NaN; } };
     const costItem = t => ({ 0: 1163, 1: 1822, 2: 1859 })[t] || 0;
     for (const t of [0, 1, 2]) {
       const item = costItem(t);
       if (!item || getCount(item) <= 0) continue;
       const list = pets.filter(p => typeOf(p) === t).sort((a, b) =>
-        (hasBuff(b) ? 1 : 0) - (hasBuff(a) ? 1 : 0) ||
+        buffCount(b) - buffCount(a) ||
         (Number(b.quality) || 0) - (Number(a.quality) || 0) ||
         (Number(b.generation) || 0) - (Number(a.generation) || 0) ||
         (Number(b.growth) || 0) - (Number(a.growth) || 0) ||
         (Number(b.level) || 0) - (Number(a.level) || 0));
-      if (!list.length || !hasBuff(list[0])) continue;
-      let a = list[0], b = null;
-      for (let i = 1; i < list.length; i++) { if (hasBuff(list[i])) { b = list[i]; break; } }
-      if (!b) for (let i = 1; i < list.length; i++) { if (list[i].id !== a.id) { b = list[i]; break; } }
-      if (!b) continue;
+      let a = null, b = null, bestScore = -1;
+      for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
+        if (!unionCovers(list[i], list[j])) continue;
+        const score = buffCount(list[i]) * 100 + buffCount(list[j]) * 100 +
+          (Number(list[i].quality) || 0) + (Number(list[j].quality) || 0) +
+          (Number(list[i].generation) || 0) * 0.01 + (Number(list[j].generation) || 0) * 0.01;
+        if (score > bestScore) { bestScore = score; a = list[i]; b = list[j]; }
+      }
+      if (!a || !b) continue;
       fly.pending = { type: 'start', base: freeHome.id, at: now };
       fly.cooldownUntil = now + 800;
       fly.status = `Bồi dưỡng căn cứ ${freeHome.id}`;
@@ -3371,7 +3577,7 @@ main{touch-action:pan-y}
       catch { fly.pending = null; }
       return;
     }
-    fly.status = 'Chưa có bố mẹ mang buff hoặc thiếu vật phẩm';
+    fly.status = 'Chưa có cặp bố mẹ mang đủ các buff đã chọn';
     fly.cooldownUntil = now + 1500;
   };
 
@@ -3438,6 +3644,62 @@ main{touch-action:pan-y}
   };
 
   // ============================================================
+  // AUTO PHỤ MA: kiểm tra buff đã chọn, bán/phân tách phụ ma dưới rarity
+  // ============================================================
+  const gemHasKeep = (g, keep) => {
+    for (const a of (g.base_attr || [])) if (keep.has(Number(a.k))) return true;
+    for (const a of (g.rand_attr || [])) if (keep.has(Number(a.k))) return true;
+    return false;
+  };
+  const autoGemTick = () => {
+    if (!state.autoArtifactGem || !canSend()) return;
+    const nm = window.netManager, now = Date.now();
+    if (now < gem.cooldownUntil) return;
+    if (gem.pending) {
+      if (now - gem.pending.at > 4000) {
+        gem.pending = null;
+        gem.lastReq = 0;
+        gem.cooldownUntil = now + 700;
+      } else return;
+    }
+    if (now - gem.lastReq > 8000) {
+      gem.lastReq = now;
+      try { nm.send('artifact_gem.artifact_gem_info_c2s', {}); } catch {}
+    }
+    if (now - bag.lastReq > 4000) requestBag();
+    try { window.uiMgr?.getOpenView?.('GoodsGetView')?.close?.(); } catch {}
+    if (!gem.loaded) { gem.status = 'Chờ dữ liệu phụ ma'; gem.cooldownUntil = now + 500; return; }
+    const keep = new Set((state.gemKeep || []).map(Number));
+    const minQ = Number(state.gemQuality) || 8;
+    const sell = [];
+    let foundCount = 0;
+    gem.found = {};
+    for (const id in gem.list) {
+      const g = gem.list[id];
+      if (!g) continue;
+      if (keep.size && gemHasKeep(g, keep)) {
+        gem.found[g.id] = true;
+        foundCount++;
+        continue;
+      }
+      if (gem.equipped[g.id] || Number(g.is_lock) === 1 || Number(g.pos) > 0) continue;
+      if ((Number(g.quality) || 0) < minQ) sell.push(g.id);
+    }
+    if (foundCount) gem.status = `Có ${foundCount} phụ ma mang buff đã chọn`;
+    if (sell.length) {
+      const ids = sell.slice(0, 50);
+      gem.pending = { type: 'split', ids, at: now };
+      gem.cooldownUntil = now + 300;
+      gem.status = `Bán ${ids.length} phụ ma dưới rarity ${minQ}`;
+      try { nm.send('artifact_gem.artifact_gem_split_c2s', { cost_list: ids }); }
+      catch { gem.pending = null; }
+      return;
+    }
+    if (!foundCount) gem.status = 'Đang kiếm phụ ma...';
+    gem.cooldownUntil = now + 800;
+  };
+
+  // ============================================================
   // AUTO DUNGEON — vào trận tầng max, nhận thưởng, lặp lại (không quét)
   // ============================================================
   const closeDungeonReward = (now) => {
@@ -3456,7 +3718,7 @@ main{touch-action:pan-y}
   };
 
   const autoDungeonTick = () => {
-    if (!state.autoDungeon || !canSend()) return;
+    if ((!state.autoDungeon && !state.autoArtifactGem) || !canSend()) return;
     const nm = window.netManager;
     const now = Date.now();
     const ui = window.uiMgr;
@@ -3488,7 +3750,7 @@ main{touch-action:pan-y}
       try { nm.send('dungeon.dungeon_list_c2s', {}); } catch {}
     }
     if (now - bag.lastReq > 4000) requestBag();
-    const wanted = Number(state.dungeonType) || 0;
+    const wanted = state.autoArtifactGem ? 22 : (Number(state.dungeonType) || 0);
     if (wanted === 57 || wanted === 0) {
       if (now - (dung.soloReq || 0) > 8000) {
         dung.soloReq = now;
@@ -4062,42 +4324,8 @@ main{touch-action:pan-y}
   const fullFormat = new Intl.NumberFormat('vi-VN',{maximumFractionDigits:0});
   const compactStat = value => Number.isFinite(value) ? statFormat.format(value) : '—';
   const fullStat = value => Number.isFinite(value) ? fullFormat.format(value) : '—';
-  function battleStatus() {
-    if (state.minimized || $('auto').hidden) return;
-    const bm = window.battleMain, data = bm?.mainCtr?.player?.data;
-    const stat = id => {
-      try { return data?.getAttrib?.(id) ?? data?.attribs?.[id]?.value; } catch { return undefined; }
-    };
-    const attack = stat(1001), hp = data?.currenHp ?? data?.currentHp, max = stat(1002) ?? data?.maxHp;
-    text($('speedValue'),Number.isFinite(bm?.timeScale) ? `×${bm.timeScale}` : '—');
-    text($('attackValue'),compactStat(attack));
-    text($('hpValue'),max>0 ? `${compactStat(hp)} / ${compactStat(max)}` : compactStat(hp));
-    const title = `Tấn công: ${fullStat(attack)} · HP: ${fullStat(hp)} / ${fullStat(max)} · Phòng thủ: ${fullStat(stat(1024))}`;
-    if ($('hpValue').title !== title) $('attackValue').title = $('hpValue').title = title;
-  }
-  function speedMessage(value) {
-    $('speedNote').hidden = false;
-    text($('speedNote'),value);
-  }
-  on($('battleSpeed'),'click',()=>{
-    if (state.paused) return speedMessage('Bấm Tiếp tục trước khi mở tăng tốc.');
-    if (!online) return speedMessage('Chờ kết nối game.');
-    if (window.battleMain?.timeScale >= 2) return speedMessage('Trận đang được tăng tốc.');
-    const cc = window.cc;
-    try {
-      const top = window.uiMgr?.getOpenView?.('MainView')?.subRoots?.MainView_PlayerTop;
-      const node = top?.btnSpeed;
-      if (node?.activeInHierarchy && node.isValid !== false && typeof node.emit === 'function') {
-        const button = node.getComponent?.(cc?.Button || 'cc.Button');
-        if (button?.interactable !== false && button?.enabled !== false) {
-          node.emit('click',button);
-          speedMessage('Đã chọn tăng tốc. Xem điều kiện ×2 trong cửa sổ của game.');
-          return;
-        }
-      }
-    } catch (err) { report('Tăng tốc',err); }
-    speedMessage('Chưa thấy nút ×2. Về màn hình chính và kiểm tra tính năng tăng tốc đã mở chưa.');
-  });
+  function battleStatus() {}
+  function speedMessage() {}
   for (const button of all('[data-keep]')) on(button,'click',()=>{
     refreshLists();
     const attr = Number(button.dataset.keep);
@@ -4196,7 +4424,7 @@ main{touch-action:pan-y}
   }
 
   const fold = s => s.toLowerCase().normalize('NFD').replace(/\p{M}/gu,'').replaceAll('đ','d').trim();
-  const lists = [['pathKeep','configPath_affix'],['prayKeep','configStatue_attr']];
+  const lists = [['pathKeep','configPath_affix'],['prayKeep','configStatue_attr'],['gemKeep','configArtifact_gemattr']];
   const sources = new Map();
   const filter = id => {
     const query = fold($(id+'Query').value);
@@ -4210,6 +4438,7 @@ main{touch-action:pan-y}
       const set = new Set(state[id]);
       if (target.checked) set.add(+target.value); else set.delete(+target.value);
       state[id] = [...set];
+      if (id === 'prayKeep') { pray.opt = null; pray.pending = null; }
       countKept(id);
       save();
     });
@@ -4238,6 +4467,7 @@ main{touch-action:pan-y}
       fly.done = false; fly.found = null; fly.hatchPending = []; fly.cooldownUntil = 0;
       fly.status = 'Đang chuẩn bị';
     }
+    updateFlyBuffNote();
     save();
   });
   let fateKeepSig = '';
@@ -4306,6 +4536,7 @@ main{touch-action:pan-y}
     }
     container.replaceChildren(fragment);
     filter('flyBuffKeep');
+    updateFlyBuffNote();
   }
   function refreshLists() {
     if (state.minimized) return;
@@ -4528,7 +4759,6 @@ main{touch-action:pan-y}
   on($('start'),'click',toggleRun);
   on(window,'keydown',e=>{
     if (e.key === 'Escape') cancelPick();
-    if (e.key === 'F8' && !e.repeat && !e.isComposing) { e.preventDefault(); toggleRun(); }
   });
   on($('dump'),'click',()=>{
     try {
@@ -4568,7 +4798,7 @@ main{touch-action:pan-y}
       if (enabled(key) && state.lessFx) window.uiMgr?.getOpenView?.(name)?.close?.();
     },120);
   }
-  const caches = [bag,resCounts,drawBlocked,coll,mine,sci,farm,dung,tower,relic,furn,path,pray,fate,equip,player,levels,rewards,guard,wing,fly,park];
+  const caches = [bag,resCounts,drawBlocked,coll,mine,sci,farm,dung,tower,relic,furn,path,pray,fate,equip,player,levels,rewards,guard,wing,fly,park,gem];
   const clean = JSON.stringify(caches);
   function resetData() {
     clearDelayed();
@@ -4617,6 +4847,7 @@ main{touch-action:pan-y}
     ['autoParkingMount',autoParkingMountTick,()=>park.cooldownUntil],
     ['autoWing',autoWingTick,()=>wing.cooldownUntil],
     ['autoFlyNurture',autoFlyTick,()=>fly.cooldownUntil],
+    ['autoArtifactGem',autoGemTick,()=>gem.cooldownUntil],
     ['autoEquip',autoEquipTick,()=>equip.cooldownUntil]
   ];
   let active = [], taskTimer, pollTimer;
@@ -4639,7 +4870,7 @@ main{touch-action:pan-y}
   }
   function schedule() {
     clearTimeout(taskTimer);
-    active = tasks.filter(([key])=>enabled(key) || (key === 'autoScience' && state.autoSciSpeed));
+    active = tasks.filter(([key])=>enabled(key) || (key === 'autoScience' && state.autoSciSpeed) || (key === 'autoDungeon' && state.autoArtifactGem));
     if (!state.paused && active.length && online) taskTimer = setTimeout(tick,0);
   }
   function status() {
@@ -4693,6 +4924,7 @@ main{touch-action:pan-y}
       if (key === 'autoSciSpeed' && !state.autoSciSpeed) state.useGems = $('useGems').checked = false;
       if (key === 'autoFate' || key === 'fateDismantle' || key === 'fateDType') fate.autoSig = '';
       if (key === 'autoFateLevel' || key === 'autoFateFusion') { fate.infoReq = 0; fate.levelPending = null; fate.fusionPending = null; fate.fusionChoice = null; }
+      if (key === 'prayTab' || key === 'prayRarity' || key === 'gemQuality') { pray.opt = null; pray.pending = null; }
       if (key === 'autoDungeon') {
         dung.pending = null; dung.blocked = {}; dung.enterBlocked = {}; dung.lastReq = 0; dung.lastEnterAt = 0;
         dung.cooldownUntil = 0; dung.claimUntil = 0; dung.soloReq = 0; dung.status = state.autoDungeon ? 'Đang chuẩn bị' : '';
@@ -4734,6 +4966,26 @@ main{touch-action:pan-y}
           requestBag();
         }
       }
+      if (key === 'autoArtifactGem') {
+        gem.pending = null; gem.lastReq = 0; gem.cooldownUntil = 0; gem.blocked = {};
+        gem.status = state.autoArtifactGem ? 'Đang chuẩn bị' : '';
+        dung.pending = null; dung.blocked = {}; dung.lastReq = 0; dung.lastEnterAt = 0; dung.cooldownUntil = 0; dung.claimUntil = 0;
+        if (state.autoArtifactGem) {
+          try {
+            window.netManager.send('artifact_gem.artifact_gem_info_c2s', {});
+            window.netManager.send('dungeon.dungeon_list_c2s', {});
+          } catch {}
+          requestBag();
+        }
+      }
+      if (key === 'autoPray') {
+        pray.pending = null; pray.opt = null; pray.info = null; pray.lastReq = 0; pray.cooldownUntil = 0;
+        pray.status = state.autoPray ? 'Đang chuẩn bị' : '';
+        if (state.autoPray) {
+          try { window.netManager.send('home.home_farm_statue_info_c2s', {}); } catch {}
+          requestBag();
+        }
+      }
       if (key === 'autoFlyNurture') {
         fly.pending = null; fly.cooldownUntil = 0; fly.done = false; fly.found = null; fly.hatchPending = [];
         fly.lastReq = { base: 0, pet: 0, egg: 0, use: 0 };
@@ -4754,7 +5006,11 @@ main{touch-action:pan-y}
         if (key === 'autoEquip') { equip.lastReq = 0; equip.cond = null; equip.sorted = null; equip.tabReady = false; equip.loaded = false; equip.lamp = { lastOpenAt: state.autoEquip ? Date.now() : 0, lastTry: 0, tries: 0 }; }
         if (upgrades.includes(key)) updateMaster();
         const task = tasks.find(([id])=>id===(key==='autoSciSpeed'?'autoScience':key.startsWith('autoDraw')?'autoDraw':key));
-        task.next = 0;
+        if (task) task.next = 0;
+        if (key === 'autoArtifactGem') {
+          const dt = tasks.find(([id])=>id==='autoDungeon');
+          if (dt) dt.next = 0;
+        }
         schedule();
       }
       if (key === 'dimBattle' || key === 'lessFx') visuals();
