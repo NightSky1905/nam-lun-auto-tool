@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nấm Lùn · Lite
 // @namespace    mush.redeem.lite
-// @version      2.14.0
+// @version      2.15.0
 // @description  Tự động hóa, tốc độ trận, chỉ số chiến đấu và đồ họa nhẹ cho Nấm Lùn.
 // @updateURL    https://raw.githubusercontent.com/NightSky1905/nam-lun-auto-tool/main/Nam-Lun-Lite.user.js
 // @downloadURL  https://raw.githubusercontent.com/NightSky1905/nam-lun-auto-tool/main/Nam-Lun-Lite.user.js
@@ -45,7 +45,7 @@
   };
   const groups = [
     ['Hằng ngày', [['autoClaim','Nhận tất cả'],['autoEquip','Tự mặc đồ'],['autoMine','Đào mỏ'],['autoFarm','Trồng trọt'],['autoDungeon','Phó bản']]],
-    ['Nâng cấp', [['autoSkills','Kỹ năng'],['autoPets','Thú cưng'],['autoPetTalent','Thiên phú đồng hành'],['autoLamp','Đèn thần'],['autoMount','Thú cưỡi'],['autoMountTalent','Talent thú cưỡi'],['autoArtifact','Thần khí'],['autoTitle','Danh hiệu'],['autoEnhance','Thư viện'],['autoRelic','Di vật'],['autoScience','Nghiên cứu'],['autoFurnace','Lò ma pháp'],['autoStarTower','Tháp Sao'],['autoBadge','Huy hiệu'],['autoGuardian','Thủ hộ linh'],['autoWing','Đeo lưng']]],
+    ['Nâng cấp', [['autoSkills','Kỹ năng'],['autoPets','Thú cưng'],['autoPetTalent','Thiên phú đồng hành'],['autoLamp','Đèn thần'],['autoMount','Thú cưỡi'],['autoMountTalent','Talent thú cưỡi'],['autoParkingMount','Tân trang thú cưỡi'],['autoArtifact','Thần khí'],['autoTitle','Danh hiệu'],['autoEnhance','Thư viện'],['autoRelic','Di vật'],['autoScience','Nghiên cứu'],['autoFurnace','Lò ma pháp'],['autoStarTower','Tháp Sao'],['autoBadge','Huy hiệu'],['autoGuardian','Thủ hộ linh'],['autoWing','Đeo lưng']]],
     ['Tiện ích', [['autoSciSpeed','Tăng tốc nghiên cứu'],['autoDrawSkill','Triệu hồi kỹ năng'],['autoDrawPet','Triệu hồi thú cưng'],['autoPath','Con đường'],['autoPray','Cầu nguyện'],['autoFlyNurture','Bồi dưỡng thú bay']]]
   ];
   const fateGroup = [['autoFate','Triệu hồi Võ Hồn'],['autoFateTower','Leo tháp'],['autoFateLevel','Nâng cấp Võ Hồn đang trang bị'],['autoFateFusion','Tự chế Võ Hồn hồng']];
@@ -71,7 +71,7 @@
     paused: saved.paused === true, minimized: saved.minimized === true,
     useGems: false
   };
-  const upgrades = ['autoSkills','autoPets','autoPetTalent','autoLamp','autoEnhance','autoScience','autoRelic','autoFurnace','autoMount','autoMountTalent','autoArtifact','autoTitle','autoStarTower','autoBadge','autoGuardian','autoWing'];
+  const upgrades = ['autoSkills','autoPets','autoPetTalent','autoLamp','autoEnhance','autoScience','autoRelic','autoFurnace','autoMount','autoMountTalent','autoParkingMount','autoArtifact','autoTitle','autoStarTower','autoBadge','autoGuardian','autoWing'];
   for (const key of flags) state[key] = saved[key] === true;
   const previous = saved;
   for (const [key,pool] of [['autoDrawSkill','1'],['autoDrawPet','2']]) {
@@ -215,7 +215,7 @@ main{touch-action:pan-y}
             </div>
             ${groups.map(([name,items])=>`<h2>${name}</h2><div class="grid">${items.map(toggle).join('')}</div>`).join('')}
             <div class="feedback" role="status">
-              <p id="claimInfo" hidden></p><p id="equipInfo" hidden></p><p id="upgradeInfo" hidden></p><p id="dungeonInfo" hidden></p><p id="guardianInfo" hidden></p><p id="wingInfo" hidden></p><p id="flyInfo" hidden></p>
+              <p id="claimInfo" hidden></p><p id="equipInfo" hidden></p><p id="upgradeInfo" hidden></p><p id="dungeonInfo" hidden></p><p id="guardianInfo" hidden></p><p id="wingInfo" hidden></p><p id="flyInfo" hidden></p><p id="parkInfo" hidden></p>
             </div>
             <div id="farmOptions">${row('farmSeed','Hạt giống',[[0,'Tự chọn'],...[101,102,103,105,106,107].map(id=>[id,'Hạt '+id])])}</div>
             <div id="dungeonOptions">${row('dungeonType','Phó bản',[[0,'Tất cả'],[2,'Tập Kích Kẻ Trộm Đèn Thần'],[3,'Khiêu Chiến Hang Rồng Băng'],[9,'Tháp Thời Gian Hỗn Loạn'],[22,'Khám Phá Thần Điện Hỏa Diệm'],[57,'Đánh Dẹp U Linh Giả Tưởng']])}</div>
@@ -644,6 +644,8 @@ main{touch-action:pan-y}
     lastReq: { base: 0, pet: 0, egg: 0, use: 0 },
     pending: null, cooldownUntil: 0, status: '', done: false, found: null, hatchPending: [], hatchAt: 0, reqPetAt: 0, ok: 0
   };
+  // Tân trang thú cưỡi ở chỗ đỗ xe (car_park.car_park_car_up_c2s)
+  const park = { cars: {}, loaded: false, lastReq: 0, mountReq: 0, pending: null, cooldownUntil: 0, blocked: {}, ok: 0, status: '' };
   const FATE_TOWER_TYPE = 11;
   const tower = { pending: null, blockedUntil: 0, cooldownUntil: 0, lastReq: 0, lastEnterAt: 0 };
   const MINE_TOOLS = [
@@ -1569,6 +1571,42 @@ main{touch-action:pan-y}
       listen('fly.fly_pet_resolve_s2c', msg => {
         try { if (Number(msg?.error_code) === 0 && Array.isArray(msg?.id)) for (const id of msg.id) delete fly.pets[id]; } catch {}
       });
+      // Tân trang thú cưỡi (chỗ đỗ xe)
+      listen('car_park.car_park_car_info_s2c', msg => {
+        try {
+          if (!Array.isArray(msg?.car_list)) return;
+          park.cars = {};
+          for (const c of msg.car_list) {
+            if (!c || c.mount_id == null) continue;
+            park.cars[Number(c.mount_id)] = {
+              mount_id: Number(c.mount_id),
+              car_lev: Number(c.car_lev) || 0,
+              car_exp: Number(c.car_exp) || 0
+            };
+          }
+          park.loaded = true;
+          park.pending = null;
+        } catch {}
+      });
+      listen('car_park.car_park_car_up_s2c', msg => {
+        try {
+          const c = msg?.update_car;
+          const p = park.pending;
+          if (c && c.mount_id != null) {
+            park.cars[Number(c.mount_id)] = {
+              mount_id: Number(c.mount_id),
+              car_lev: Number(c.car_lev) || 0,
+              car_exp: Number(c.car_exp) || 0
+            };
+            park.ok++;
+            park.cooldownUntil = Date.now() + 160;
+          } else if (p && p.id != null) {
+            park.blocked[p.id] = Date.now() + 10000;
+            park.cooldownUntil = Date.now() + 600;
+          }
+          park.pending = null;
+        } catch {}
+      });
       listen('relic.relic_info_s2c', onRelicInfoS2C);
       listen('relic.relic_level_up_s2c', onRelicLevelS2C);
       listen('relic.relic_equip_s2c', onRelicEquipS2C);
@@ -2217,6 +2255,7 @@ main{touch-action:pan-y}
     line('guardianInfo',state.autoGuardian,`Thủ hộ linh · ${guard.status || 'Chờ dữ liệu'}${guard.ok ? ` · Đã nâng ${guard.ok}` : ''}`);
     line('wingInfo',state.autoWing,`Đeo lưng · ${wing.status || 'Chờ dữ liệu'}${wing.ok ? ` · Đã nâng ${wing.ok}` : ''}`);
     line('flyInfo',state.autoFlyNurture,`Thú bay · ${fly.status || 'Chờ dữ liệu'}${fly.ok ? ` · Đã thu ${fly.ok}` : ''}`);
+    line('parkInfo',state.autoParkingMount,`Tân trang thú cưỡi · ${park.status || 'Chờ dữ liệu'}${park.ok ? ` · Đã nâng ${park.ok}` : ''}`);
   }
 
   // AUTO RELIC (Di vật): relic.relic_info_c2s / relic_level_up_c2s {id}
@@ -3334,6 +3373,68 @@ main{touch-action:pan-y}
     }
     fly.status = 'Chưa có bố mẹ mang buff hoặc thiếu vật phẩm';
     fly.cooldownUntil = now + 1500;
+  };
+
+  // ============================================================
+  // AUTO TÂN TRANG THÚ CƯỠI: nâng max exp/lv tất cả xe ở chỗ đỗ
+  // ============================================================
+  const autoParkingMountTick = () => {
+    if (!state.autoParkingMount || !canSend()) return;
+    const nm = window.netManager, now = Date.now();
+    if (now < park.cooldownUntil) return;
+    if (park.pending) {
+      if (now - park.pending.at > 3000) {
+        const p = park.pending;
+        park.pending = null;
+        if (p && p.id != null) park.blocked[p.id] = now + 12000;
+        park.lastReq = 0;
+        park.cooldownUntil = now + 600;
+      } else return;
+    }
+    if (now - park.lastReq > 8000) {
+      park.lastReq = now;
+      try { nm.send('car_park.car_park_car_info_c2s', {}); } catch {}
+    }
+    if (now - bag.lastReq > 4000) requestBag();
+    if (!park.loaded) { park.status = 'Chờ dữ liệu thú cưỡi'; park.cooldownUntil = now + 600; return; }
+    if (!levels.mountTalent.info && now - (park.mountReq || 0) > 8000) {
+      park.mountReq = now;
+      try { nm.send('mount.mount_info_c2s', {}); } catch {}
+    }
+    const have = getCount(203);
+    if (have <= 0) { park.status = 'Hết Hướng dẫn đổi trang phục'; park.cooldownUntil = now + 2000; return; }
+    const table = window.configParking_mount;
+    if (!table?.getDataListByKey) return;
+    const skinList = levels.mountTalent.info?.skin_list;
+    const owned = Array.isArray(skinList) && skinList.length ? new Set(skinList.map(x => Number(x?.k)).filter(Boolean)) : null;
+    const ids = Object.keys(park.cars).map(Number).filter(Boolean).sort((a, b) => a - b);
+    for (const id of ids) {
+      if ((park.blocked[id] || 0) > now) continue;
+      if (owned && !owned.has(id)) continue;
+      const car = park.cars[id];
+      if (!car) continue;
+      const rows = table.getDataListByKey(id);
+      if (!rows || !rows.length) continue;
+      let maxRow = rows[0];
+      for (const r of rows) if ((Number(r.level) || 0) >= (Number(maxRow.level) || 0)) maxRow = r;
+      const maxLv = Number(maxRow.level) || 0;
+      const maxExp = Number(maxRow.expend) || 0;
+      const lv = Number(car.car_lev) || 0;
+      const exp = Number(car.car_exp) || 0;
+      if (lv >= maxLv || exp >= maxExp) continue;
+      const remain = maxExp - exp;
+      if (remain <= 0) continue;
+      const cost = Math.min(have, Math.max(1, Math.ceil(remain / 2000)), 999);
+      if (!(cost > 0)) continue;
+      park.pending = { id, at: now };
+      park.cooldownUntil = now + 250;
+      park.status = `Tân trang thú cưỡi ${id} (+${cost * 2000} exp)`;
+      try { nm.send('car_park.car_park_car_up_c2s', { mount_id: id, cost_num: cost }); }
+      catch { park.pending = null; }
+      return;
+    }
+    park.status = 'Đã max exp/lv tất cả thú cưỡi';
+    park.cooldownUntil = now + 1500;
   };
 
   // ============================================================
@@ -4467,7 +4568,7 @@ main{touch-action:pan-y}
       if (enabled(key) && state.lessFx) window.uiMgr?.getOpenView?.(name)?.close?.();
     },120);
   }
-  const caches = [bag,resCounts,drawBlocked,coll,mine,sci,farm,dung,tower,relic,furn,path,pray,fate,equip,player,levels,rewards,guard,wing,fly];
+  const caches = [bag,resCounts,drawBlocked,coll,mine,sci,farm,dung,tower,relic,furn,path,pray,fate,equip,player,levels,rewards,guard,wing,fly,park];
   const clean = JSON.stringify(caches);
   function resetData() {
     clearDelayed();
@@ -4513,6 +4614,7 @@ main{touch-action:pan-y}
     ['autoFateLevel',autoFateLevelTick,()=>fate.levelCooldown],
     ['autoFateFusion',autoFateFusionTick,()=>fate.fusionCooldown],
     ['autoGuardian',autoGuardianTick,()=>guard.cooldownUntil],
+    ['autoParkingMount',autoParkingMountTick,()=>park.cooldownUntil],
     ['autoWing',autoWingTick,()=>wing.cooldownUntil],
     ['autoFlyNurture',autoFlyTick,()=>fly.cooldownUntil],
     ['autoEquip',autoEquipTick,()=>equip.cooldownUntil]
@@ -4618,6 +4720,17 @@ main{touch-action:pan-y}
         wing.status = state.autoWing ? 'Đang chuẩn bị' : '';
         if (state.autoWing) {
           try { window.netManager.send('wing.wing_info_c2s', {}); } catch {}
+          requestBag();
+        }
+      }
+      if (key === 'autoParkingMount') {
+        park.pending = null; park.lastReq = 0; park.mountReq = 0; park.cooldownUntil = 0; park.blocked = {};
+        park.status = state.autoParkingMount ? 'Đang chuẩn bị' : '';
+        if (state.autoParkingMount) {
+          try {
+            window.netManager.send('car_park.car_park_car_info_c2s', {});
+            window.netManager.send('mount.mount_info_c2s', {});
+          } catch {}
           requestBag();
         }
       }
