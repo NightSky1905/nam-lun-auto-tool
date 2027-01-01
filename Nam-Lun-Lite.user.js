@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nấm Lùn · Lite
 // @namespace    mush.redeem.lite
-// @version      2.20.0
+// @version      2.21.0
 // @description  Tự động hóa, tốc độ trận, chỉ số chiến đấu và đồ họa nhẹ cho Nấm Lùn.
 // @updateURL    https://raw.githubusercontent.com/NightSky1905/nam-lun-auto-tool/main/Nam-Lun-Lite.user.js
 // @downloadURL  https://raw.githubusercontent.com/NightSky1905/nam-lun-auto-tool/main/Nam-Lun-Lite.user.js
@@ -262,6 +262,12 @@ main{touch-action:pan-y}
               <h2>${l} <span id="${id}Count"></span></h2>
               <input type="search" id="${id}Query" aria-label="Tìm buff ${l}" placeholder="Tìm thuộc tính…">
               <div class="buffs" id="${id}">Đang chờ dữ liệu game…</div>`).join('')}
+            <h2>Mua Shop theo ID</h2>
+            <p>Gửi trực tiếp <code>shop_buy_c2s</code> theo ID bảng Mall (kể cả vật phẩm sự kiện chưa mở). Server có kiểm tra điều kiện hay không sẽ hiện ở phản hồi bên dưới.</p>
+            <label class="row">ID Shop<input type="number" id="shopBuyId" min="1" step="1" placeholder="VD 2440022"></label>
+            <label class="row">Số lượng<input type="number" id="shopBuyNum" min="1" max="999" step="1" value="1"></label>
+            <div class="battleChoices"><button id="shopBuyBtn" type="button">Mua theo ID</button></div>
+            <p id="shopBuyNote" role="status"></p>
           </section>
           <section id="fate" hidden>
             <h2>Võ Hồn</h2>${fateGroup.map(toggle).join('')}
@@ -691,6 +697,7 @@ main{touch-action:pan-y}
   };
   const FLY_PET_MAX = 999;
   const GEM_MAX = 500;
+  const shopBuy = { pending: null };
   // Võ Hồn (fate.*): cầu nguyện + phân tách + nâng cấp/chế
   const fate = { prayPoint: 0, isAuto: 0, dimType: 1, known: false, pending: null, lastReq: 0, cooldownUntil: 0, autoSig: '', items: {}, pos: {}, infoLoaded: false, infoReq: 0, levelPending: null, levelCooldown: 0, levelBlocked: {}, fusionPending: null, fusionCooldown: 0, fusionBlocked: {}, fusionChoice: null };
   // Tự mặc đồ (equip.*)
@@ -1760,6 +1767,14 @@ main{touch-action:pan-y}
             spirit.pending = null;
             spirit.lastReq = 0;
             spirit.cooldownUntil = Date.now() + 400;
+          }
+          if (shopBuy.pending) {
+            const p = shopBuy.pending;
+            if (!msg || msg.shop_id == null || Number(msg.shop_id) === p.id) {
+              const note = $('shopBuyNote');
+              if (note) text(note, `Server phản hồi mua #${p.id} x${p.num} thành công.`);
+              shopBuy.pending = null;
+            }
           }
         } catch {}
       });
@@ -4295,6 +4310,7 @@ main{touch-action:pan-y}
         spirit.cooldownUntil = now + 700;
         spirit.status = `Mua ${window.configGoods?.getDataByKey?.(gid)?.name || gid} x${num}`;
         try {
+          window.netManager.send('shop.shop_info_c2s', { shop_type: Number(row.type) });
           window.netManager.send('shop.shop_buy_c2s', { shop_type: Number(row.type), shop_id: Number(row.id), num });
           return { sent: true };
         } catch { spirit.pending = null; }
@@ -5563,6 +5579,40 @@ main{touch-action:pan-y}
     gem.suitSig = null;
     save();
     refreshGemTargets();
+  });
+  on($('shopBuyBtn'), 'click', () => {
+    const note = $('shopBuyNote');
+    const id = Number($('shopBuyId')?.value);
+    const num = Math.max(1, Math.min(999, Number($('shopBuyNum')?.value) || 1));
+    let row = null;
+    try { row = window.configMall?.getDataByKey?.(id) || null; } catch {}
+    if (!row) { text(note, `Không tìm thấy ID ${id || '?'} trong configMall.`); return; }
+    const type = Number(row.type) || 0;
+    let info = `#${row.id} ${row.name || ''} · shop_type ${type} · SL ${num}`;
+    if (Array.isArray(row.price)) {
+      const gid = Number(row.price[0]), per = Number(row.price[1]) || 1;
+      const have = getCount(gid);
+      const gname = window.configGoods?.getDataByKey?.(gid)?.name || gid;
+      info += ` · giá ${per * num} ${gname} (có ${have})`;
+      if (have < per * num) info += ' — client thấy thiếu tiền, vẫn gửi thử';
+    }
+    const cond = Array.isArray(row.condition) ? row.condition : [];
+    if (cond.length) info += ` · điều kiện: ${cond.map(c => Array.isArray(c) ? c.join(':') : String(c)).join(', ')}`;
+    try { window.netManager.send('shop.shop_info_c2s', { shop_type: type }); } catch {}
+    try {
+      window.netManager.send('shop.shop_buy_c2s', { shop_type: type, shop_id: Number(row.id), num });
+      const p = { id: Number(row.id), num, at: Date.now() };
+      shopBuy.pending = p;
+      text(note, info + ' — đã gửi lệnh mua...');
+      setTimeout(() => {
+        if (shopBuy.pending === p) {
+          shopBuy.pending = null;
+          text(note, info + ' — chưa thấy phản hồi (server có thể đã từ chối).');
+        }
+      }, 2500);
+    } catch (e) {
+      text(note, info + ' — lỗi gửi: ' + e);
+    }
   });
   let fateKeepSig = '';
   function refreshFateKeep() {
