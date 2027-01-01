@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nấm Lùn · Lite
 // @namespace    mush.redeem.lite
-// @version      2.19.0
+// @version      2.19.1
 // @description  Tự động hóa, tốc độ trận, chỉ số chiến đấu và đồ họa nhẹ cho Nấm Lùn.
 // @updateURL    https://raw.githubusercontent.com/NightSky1905/nam-lun-auto-tool/main/Nam-Lun-Lite.user.js
 // @downloadURL  https://raw.githubusercontent.com/NightSky1905/nam-lun-auto-tool/main/Nam-Lun-Lite.user.js
@@ -4364,6 +4364,7 @@ main{touch-action:pan-y}
 
   const spiritTryLevelUpOne = (s, ctx, now) => {
     if (!s) return { ok: false, reason: 'Không có thủ hộ linh' };
+    if (ctx.used) ctx.used.add(s.id);
     const level = Number(s.level) || 1;
     const max = spiritMaxLevel(s.config_id);
     if (level >= max) return { ok: false, reason: 'Đã max sao' };
