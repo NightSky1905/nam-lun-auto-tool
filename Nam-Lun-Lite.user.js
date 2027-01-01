@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nấm Lùn · Lite
 // @namespace    mush.redeem.lite
-// @version      2.21.0
+// @version      2.22.0
 // @description  Tự động hóa, tốc độ trận, chỉ số chiến đấu và đồ họa nhẹ cho Nấm Lùn.
 // @updateURL    https://raw.githubusercontent.com/NightSky1905/nam-lun-auto-tool/main/Nam-Lun-Lite.user.js
 // @downloadURL  https://raw.githubusercontent.com/NightSky1905/nam-lun-auto-tool/main/Nam-Lun-Lite.user.js
@@ -268,6 +268,12 @@ main{touch-action:pan-y}
             <label class="row">Số lượng<input type="number" id="shopBuyNum" min="1" max="999" step="1" value="1"></label>
             <div class="battleChoices"><button id="shopBuyBtn" type="button">Mua theo ID</button></div>
             <p id="shopBuyNote" role="status"></p>
+            <h2>Mua Goods theo ID</h2>
+            <p>Gửi <code>goods_buy_c2s</code> theo Goods ID (dùng khi goods có giá trong configGoods; vd 1052).</p>
+            <label class="row">ID Goods<input type="number" id="goodsBuyId" min="1" step="1" placeholder="VD 1052"></label>
+            <label class="row">Số lượng<input type="number" id="goodsBuyNum" min="1" max="999" step="1" value="1"></label>
+            <div class="battleChoices"><button id="goodsBuyBtn" type="button">Mua Goods</button></div>
+            <p id="goodsBuyNote" role="status"></p>
           </section>
           <section id="fate" hidden>
             <h2>Võ Hồn</h2>${fateGroup.map(toggle).join('')}
@@ -698,6 +704,7 @@ main{touch-action:pan-y}
   const FLY_PET_MAX = 999;
   const GEM_MAX = 500;
   const shopBuy = { pending: null };
+  const goodsBuy = { pending: null };
   // Võ Hồn (fate.*): cầu nguyện + phân tách + nâng cấp/chế
   const fate = { prayPoint: 0, isAuto: 0, dimType: 1, known: false, pending: null, lastReq: 0, cooldownUntil: 0, autoSig: '', items: {}, pos: {}, infoLoaded: false, infoReq: 0, levelPending: null, levelCooldown: 0, levelBlocked: {}, fusionPending: null, fusionCooldown: 0, fusionBlocked: {}, fusionChoice: null };
   // Tự mặc đồ (equip.*)
@@ -1776,6 +1783,15 @@ main{touch-action:pan-y}
               shopBuy.pending = null;
             }
           }
+        } catch {}
+      });
+      listen('goods.goods_buy_s2c', msg => {
+        try {
+          if (!goodsBuy.pending) return;
+          const p = goodsBuy.pending;
+          const note = $('goodsBuyNote');
+          if (note) text(note, `Server phản hồi goods #${p.id} x${p.num}${msg?.goods_id != null ? ' · goods_id ' + msg.goods_id : ''}.`);
+          goodsBuy.pending = null;
         } catch {}
       });
       listen('artifact_gem.artifact_gem_choose_suit_s2c', msg => {
@@ -5607,6 +5623,38 @@ main{touch-action:pan-y}
       setTimeout(() => {
         if (shopBuy.pending === p) {
           shopBuy.pending = null;
+          text(note, info + ' — chưa thấy phản hồi (server có thể đã từ chối).');
+        }
+      }, 2500);
+    } catch (e) {
+      text(note, info + ' — lỗi gửi: ' + e);
+    }
+  });
+  on($('goodsBuyBtn'), 'click', () => {
+    const note = $('goodsBuyNote');
+    const id = Number($('goodsBuyId')?.value);
+    const num = Math.max(1, Math.min(999, Number($('goodsBuyNum')?.value) || 1));
+    let g = null;
+    try { g = window.configGoods?.getDataByKey?.(id) || null; } catch {}
+    if (!g) { text(note, `Không tìm thấy goods ${id || '?'}.`); return; }
+    let info = `#${g.id} ${g.name || ''} · type ${g.type} · SL ${num}`;
+    if (Array.isArray(g.price) && g.price.length) {
+      const gid = Number(g.price[0]), per = Number(g.price[1]) || 1;
+      const have = getCount(gid);
+      const gname = window.configGoods?.getDataByKey?.(gid)?.name || gid;
+      info += ` · giá ${per * num} ${gname} (có ${have})`;
+      if (have < per * num) info += ' — client thấy thiếu tiền, vẫn gửi thử';
+    } else {
+      info += ' · price rỗng (client không có nút mua, vẫn gửi thử)';
+    }
+    try {
+      window.netManager.send('goods.goods_buy_c2s', { goods_id: id, num });
+      const p = { id, num, at: Date.now() };
+      goodsBuy.pending = p;
+      text(note, info + ' — đã gửi goods_buy_c2s...');
+      setTimeout(() => {
+        if (goodsBuy.pending === p) {
+          goodsBuy.pending = null;
           text(note, info + ' — chưa thấy phản hồi (server có thể đã từ chối).');
         }
       }, 2500);
