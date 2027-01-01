@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nấm Lùn · Lite
 // @namespace    mush.redeem.lite
-// @version      2.17.0
+// @version      2.18.0
 // @description  Tự động hóa, tốc độ trận, chỉ số chiến đấu và đồ họa nhẹ cho Nấm Lùn.
 // @updateURL    https://raw.githubusercontent.com/NightSky1905/nam-lun-auto-tool/main/Nam-Lun-Lite.user.js
 // @downloadURL  https://raw.githubusercontent.com/NightSky1905/nam-lun-auto-tool/main/Nam-Lun-Lite.user.js
@@ -64,6 +64,16 @@
     pathKeep: list('pathKeep'), pathQuality: number(saved.pathQuality, 6, 1, 6), prayKeep: list('prayKeep'), flyBuffKeep: list('flyBuffKeep'),
     prayTab: number(saved.prayTab, 0, 0, 10), prayRarity: number(saved.prayRarity, 0, 0, 9),
     gemKeep: list('gemKeep'), gemQuality: number(saved.gemQuality, 8, 3, 8),
+    gemTargets: (() => {
+      const a = Array.isArray(saved.gemTargets) ? saved.gemTargets : [];
+      const out = [];
+      for (const t of a) {
+        if (!t || !Number.isFinite(+t.main)) continue;
+        const subs = [...new Set((Array.isArray(t.subs) ? t.subs : []).map(Number).filter(Number.isFinite))].slice(0, 4);
+        out.push({ id: Number(t.id) || out.length + 1, main: +t.main, subs, done: t.done === true, kept: Number(t.kept) || 0 });
+      }
+      return out;
+    })(),
     spiritTarget: number(saved.spiritTarget, 0, 0, 9999),
     fateKeep: (() => { const a = saved.fateKeep ?? old.fateKeep; return Array.isArray(a) ? [...new Set(a.map(String).filter(Boolean))] : []; })(),
     profile: ['lite','original'].includes(saved.profile) ? saved.profile : 'minimum',
@@ -237,10 +247,13 @@ main{touch-action:pan-y}
             <p>Chọn buff Võ Hồn muốn giữ khi chế. Khi ghép ra buff mới, script ưu tiên giữ buff có trong danh sách; cùng danh sách thì chọn phẩm chất cao hơn.</p>
             <input type="search" id="fateKeepQuery" aria-label="Tìm buff Võ Hồn" placeholder="Tìm buff Võ Hồn…">
             <div class="buffs" id="fateKeep">Đang chờ dữ liệu game…</div>
-            <h2>Buff phụ ma <span id="gemKeepCount"></span></h2>
-            <p>Chọn thuộc tính phụ ma muốn giữ khi tự kiếm phụ ma ở phó bản. Phụ ma dưới rarity tối thiểu sẽ tự phân tách.</p>
-            <input type="search" id="gemKeepQuery" aria-label="Tìm buff phụ ma" placeholder="Tìm thuộc tính phụ ma…">
-            <div class="buffs" id="gemKeep">Đang chờ dữ liệu game…</div>
+            <h2>Phụ ma cần kiếm <span id="gemKeepCount"></span></h2>
+            <p>Chọn chỉ số chính và các chỉ số phụ cần có (tối đa 4). Phụ ma khớp đúng yêu cầu mới được giữ và chuyển sang mục tiêu kế tiếp; phụ ma thừa dòng không cần sẽ tự bán.</p>
+            <label class="row">Chỉ số chính<select id="gemMainSel"></select></label>
+            <div class="buffs" id="gemSubPick">Đang chờ dữ liệu game…</div>
+            <div class="battleChoices"><button id="gemAddTarget" type="button">Thêm mục tiêu</button></div>
+            <p id="gemTargetNote" role="status"></p>
+            <div id="gemTargetsBox"></div>
             ${row('gemQuality','Rarity tối thiểu giữ phụ ma',[[8,'Bất Diệt'],[7,'Huyền Thoại'],[6,'Sử Thi'],[5,'Trác Việt'],[4,'Hiếm Có'],[3,'Tinh Xảo']])}
             ${row('prayTab','Phương án cầu nguyện',[[0,'Theo game đang chọn'],...[1,2,3,4,5,6,7,8,9,10].map(n=>[n,'Phương án '+n])])}
             ${row('prayRarity','Rarity tối thiểu (cầu nguyện)',[[0,'Không yêu cầu'],[9,'SSS+ (Siêu Việt)'],[8,'SSS (Bất Diệt)'],[7,'SS (Huyền Thoại)'],[6,'S (Sử Thi)'],[5,'A (Trác Việt)'],[4,'B (Hiếm Có)'],[3,'C (Tinh Xảo)']])}
@@ -669,11 +682,12 @@ main{touch-action:pan-y}
   // Cầu nguyện / Tượng (home.home_farm_statue_*)
   const pray = { info: null, pending: null, lastReq: 0, cooldownUntil: 0, opt: null, selected: 0, status: '' };
   // Phụ ma thần khí (artifact_gem.*)
-  const gem = { list: {}, tabs: {}, equipped: {}, loaded: false, lastReq: 0, pending: null, cooldownUntil: 0, blocked: {}, found: {}, ok: 0, status: '' };
+  const gem = { list: {}, tabs: {}, equipped: {}, loaded: false, lastReq: 0, pending: null, cooldownUntil: 0, blocked: {}, found: {}, ok: 0, status: '', suitSig: null };
   // Thủ Hộ Linh (spirit.*): ghép, nâng sao, tái tạo
   const spirit = {
     spirits: {}, tabs: {}, curTab: 0, loaded: false, reshapeTimes: 0, resetTimes: 0,
-    pending: null, cooldownUntil: 0, lastReq: 0, status: '', prepId: 0
+    pending: null, cooldownUntil: 0, lastReq: 0, status: '', prepId: 0,
+    goodsBlocked: {}, buyLast: null
   };
   const FLY_PET_MAX = 999;
   const GEM_MAX = 500;
@@ -957,12 +971,19 @@ main{touch-action:pan-y}
     onDungUpdateS2C = (msg) => { try { if (msg && msg.dungeon) setDungeon(msg.dungeon); } catch {} };
     onDungSweepS2C = (msg) => {
       try {
+        const wasSweep = !!(dung.pending && dung.pending.sweep);
+        const sweepLevel = dung.pending?.level || 0;
         if (dung.pending) {
           if (!msg || msg.dungeon_id == null || Number(msg.dungeon_id) === dung.pending.dungeon_id) {
             dung.pending = null;
           }
         }
-        dung.cooldownUntil = Date.now() + 350;
+        if (wasSweep) {
+          const now = Date.now();
+          dung.claimUntil = now + 1500;
+          dung.cooldownUntil = now + 900;
+          dung.status = `Đã càn quét Thần Điện Hỏa Diệm${sweepLevel ? ' · tầng ' + sweepLevel : ''}`;
+        } else dung.cooldownUntil = Date.now() + 350;
       } catch {}
     };
     const handleDungBattleStartS2C = (msg) => {
@@ -1606,15 +1627,18 @@ main{touch-action:pan-y}
       });
       // Thủ Hộ Linh (spirit.*)
       const applySpiritList = (list, replace = false) => {
-        if (!Array.isArray(list)) return;
+        if (!Array.isArray(list)) return false;
         if (replace) spirit.spirits = {};
+        let any = false;
         for (const s of list) {
           if (!s || s.id == null) continue;
+          any = true;
           spirit.spirits[s.id] = {
             id: Number(s.id), config_id: Number(s.config_id) || 0, level: Number(s.level) || 1,
             is_lock: Number(s.is_lock) || 0, pos_list: Array.isArray(s.pos_list) ? s.pos_list.map(p => ({ ...p })) : []
           };
         }
+        return any;
       };
       listen('spirit.spirit_info_s2c', msg => {
         try {
@@ -1627,71 +1651,114 @@ main{touch-action:pan-y}
           spirit.resetTimes = Number(msg.reset_times) || 0;
           spirit.loaded = true;
           spirit.pending = null;
+          spirit.waitInfoUntil = 0;
           spirit.cooldownUntil = Date.now() + 100;
         } catch {}
       });
       listen('spirit.spirit_add_s2c', msg => {
         try {
-          applySpiritList(msg?.spirit_list, false);
-          if (Array.isArray(msg?.spirit_list) && msg.spirit_list.length) spirit.loaded = true;
-          spirit.pending = null;
-          spirit.cooldownUntil = Date.now() + 180;
+          const any = applySpiritList(msg?.spirit_list, false);
+          if (any) {
+            spirit.loaded = true;
+            spirit.pending = null;
+            spirit.cooldownUntil = Date.now() + 150;
+          } else if (spirit.pending) spirit.pending.softAt = Date.now();
         } catch {}
       });
       listen('spirit.spirit_update_s2c', msg => {
         try {
-          applySpiritList(msg?.spirit_list, false);
-          spirit.pending = null;
-          spirit.cooldownUntil = Date.now() + 140;
+          const any = applySpiritList(msg?.spirit_list, false);
+          if (any) {
+            spirit.pending = null;
+            spirit.cooldownUntil = Date.now() + 140;
+          } else if (spirit.pending) spirit.pending.softAt = Date.now();
         } catch {}
       });
       listen('spirit.spirit_del_s2c', msg => {
         try { for (const id of (msg?.id_list || [])) delete spirit.spirits[id]; } catch {}
       });
-      listen('spirit.spirit_craft_s2c', msg => {
+      listen('spirit.spirit_active_s2c', msg => {
+        try {
+          const any = applySpiritList(msg?.spirit_list, false);
+          if (any) {
+            spirit.pending = null;
+            spirit.cooldownUntil = Date.now() + 160;
+          } else if (spirit.pending) spirit.pending.softAt = Date.now();
+        } catch {}
+      });
+      listen('spirit.spirit_draw_s2c', msg => {
         try {
           applySpiritList(msg?.spirit_list, false);
           spirit.pending = null;
           spirit.lastReq = 0;
-          spirit.cooldownUntil = Date.now() + 250;
+          spirit.cooldownUntil = Date.now() + 320;
+        } catch {}
+      });
+      listen('spirit.spirit_craft_s2c', msg => {
+        try {
+          const any = applySpiritList(msg?.spirit_list, false);
+          if (any) {
+            spirit.pending = null;
+            spirit.cooldownUntil = Date.now() + 160;
+          } else if (spirit.pending) spirit.pending.softAt = Date.now();
         } catch {}
       });
       listen('spirit.spirit_level_s2c', msg => {
         try {
-          applySpiritList(msg?.spirit_list || (msg?.spirit ? [msg.spirit] : []), false);
-          spirit.pending = null;
-          spirit.lastReq = 0;
-          spirit.cooldownUntil = Date.now() + 180;
+          const any = applySpiritList(msg?.spirit_list || (msg?.spirit ? [msg.spirit] : []), false);
+          if (any) {
+            spirit.pending = null;
+            spirit.cooldownUntil = Date.now() + 150;
+          } else if (spirit.pending) spirit.pending.softAt = Date.now();
         } catch {}
       });
       listen('spirit.spirit_reshape_s2c', msg => {
         try {
-          if (msg) {
-            if (msg.reshape_times != null) spirit.reshapeTimes = Number(msg.reshape_times) || 0;
-            if (msg.spirit) applySpiritList([msg.spirit], false);
-            if (Array.isArray(msg.spirit_list)) applySpiritList(msg.spirit_list, false);
-            if (msg.spirit || Array.isArray(msg.spirit_list)) {
-              spirit.pending = null;
-              spirit.cooldownUntil = Date.now() + 150;
-            }
+          if (!msg) return;
+          if (msg.reshape_times != null) spirit.reshapeTimes = Number(msg.reshape_times) || 0;
+          let applied = false;
+          if (msg.spirit) applied = applySpiritList([msg.spirit], false) || applied;
+          if (Array.isArray(msg.spirit_list)) applied = applySpiritList(msg.spirit_list, false) || applied;
+          if (applied) {
+            spirit.pending = null;
+            spirit.cooldownUntil = Date.now() + 160;
+          } else if (spirit.pending && spirit.pending.type === 'reshape') {
+            spirit.pending.softAt = Date.now();
           }
         } catch {}
       });
       listen('spirit.spirit_reshape_replace_s2c', msg => {
         try {
+          let applied = false;
           if (msg) {
-            if (msg.spirit) applySpiritList([msg.spirit], false);
-            if (Array.isArray(msg.spirit_list)) applySpiritList(msg.spirit_list, false);
+            if (msg.spirit) applied = applySpiritList([msg.spirit], false) || applied;
+            if (Array.isArray(msg.spirit_list)) applied = applySpiritList(msg.spirit_list, false) || applied;
           }
-          spirit.pending = null;
-          spirit.lastReq = 0;
-          spirit.cooldownUntil = Date.now() + 150;
+          if (applied) {
+            spirit.pending = null;
+            spirit.cooldownUntil = Date.now() + 170;
+          } else if (spirit.pending) spirit.pending.softAt = Date.now();
         } catch {}
       });
       listen('spirit.spirit_lock_s2c', msg => {
         try { if (msg?.spirit) applySpiritList([msg.spirit], false); } catch {}
       });
-      // Tân trang thú cưỡi (chỗ đỗ xe)
+      listen('shop.shop_buy_s2c', msg => {
+        try {
+          if (spirit.pending && spirit.pending.type === 'buy') {
+            const gid = Number(spirit.pending.gid) || 0;
+            spirit.buyLast = { gid, at: Date.now() };
+            spirit.pending = null;
+            spirit.lastReq = 0;
+            spirit.cooldownUntil = Date.now() + 400;
+          }
+        } catch {}
+      });
+      listen('artifact_gem.artifact_gem_choose_suit_s2c', msg => {
+        try {
+          if (Array.isArray(msg?.suit_list)) gem.suitSig = msg.suit_list.map(Number).filter(Boolean).join(',');
+        } catch {}
+      });
       listen('car_park.car_park_car_info_s2c', msg => {
         try {
           if (!Array.isArray(msg?.car_list)) return;
@@ -2443,7 +2510,7 @@ main{touch-action:pan-y}
     line('equipInfo',state.autoEquip,`Trang bị · Đã mặc ${equip.ok || 0} món · ${equip.pending?'Chờ xác nhận':equip.note || (!equip.tabReady || !equip.loaded || !ownRoleId?'Chờ dữ liệu':`Bộ ${equip.tab}`)}`);
     line('upgradeInfo',upgrades.some(enabled),`Nâng cấp · Đã xác nhận ${levels.ok+coll.ok} lượt`);
     line('dungeonInfo',state.autoDungeon || state.autoArtifactGem,`Phó bản · ${dung.status || 'Chờ dữ liệu'}${dung.ok ? ` · Thắng ${dung.ok}` : ''}`);
-    line('guardianInfo',state.autoGuardian,`Thủ hộ linh · ${guard.status || 'Chờ dữ liệu'}${guard.ok ? ` · Đã nâng ${guard.ok}` : ''}`);
+    line('guardianInfo',state.autoGuardian,`Hộ vệ tinh linh · ${guard.status || 'Chờ dữ liệu'}${guard.ok ? ` · Đã nâng ${guard.ok}` : ''}`);
     line('wingInfo',state.autoWing,`Đeo lưng · ${wing.status || 'Chờ dữ liệu'}${wing.ok ? ` · Đã nâng ${wing.ok}` : ''}`);
     line('flyInfo',state.autoFlyNurture,`Thú bay · ${fly.status || 'Chờ dữ liệu'}${fly.ok ? ` · Đã thu ${fly.ok}` : ''}`);
     line('parkInfo',state.autoParkingMount,`Tân trang thú cưỡi · ${park.status || 'Chờ dữ liệu'}${park.ok ? ` · Đã nâng ${park.ok}` : ''}`);
@@ -3788,10 +3855,59 @@ main{touch-action:pan-y}
   // ============================================================
   // AUTO PHỤ MA: kiểm tra buff đã chọn, bán/phân tách phụ ma dưới rarity
   // ============================================================
-  const gemHasKeep = (g, keep) => {
-    for (const a of (g.base_attr || [])) if (keep.has(Number(a.k))) return true;
-    for (const a of (g.rand_attr || [])) if (keep.has(Number(a.k))) return true;
-    return false;
+  const gemAttrName = (id) => {
+    try { return window.configAttribute?.getDataByKey?.(Number(id))?.name || ('#' + id); } catch { return '#' + id; }
+  };
+  const gemTargetLabel = t => `${gemAttrName(t.main)} + [${(t.subs || []).map(gemAttrName).join(', ')}]`;
+  const gemMatchesTarget = (g, t, minQ) => {
+    if (!g || !t) return false;
+    if ((Number(g.quality) || 0) < minQ) return false;
+    const base = Number(g.base_attr?.[0]?.k);
+    if (!Number.isFinite(base) || base !== Number(t.main)) return false;
+    const have = [...new Set((g.rand_attr || []).map(a => Number(a?.k)).filter(Boolean))].sort((a, b) => a - b);
+    const want = [...new Set((t.subs || []).map(Number).filter(Boolean))].sort((a, b) => a - b);
+    if (!want.length || have.length !== want.length) return false;
+    for (let i = 0; i < want.length; i++) if (have[i] !== want[i]) return false;
+    return true;
+  };
+  const gemSuitRelated = {
+    2009: [2008, 1038, 4003, 2009],
+    2011: [2010, 2011],
+    2033: [1045, 2033],
+    2020: [1047, 2020],
+    2031: [2018, 2031],
+    2030: [2017, 2030],
+    2023: [2022, 2023]
+  };
+  const gemDesiredSuits = (targets) => {
+    const attrs = new Set();
+    for (const t of (targets || [])) {
+      if (!t) continue;
+      attrs.add(Number(t.main));
+      for (const s of (t.subs || [])) attrs.add(Number(s));
+    }
+    const out = [];
+    try {
+      for (const row of (window.configArtifact_gemsets?.getDatas?.() || [])) {
+        const bonuses = [];
+        for (const pair of [...(row?.bonus2_attr || []), ...(row?.bonus4_attr || [])]) {
+          if (Array.isArray(pair)) bonuses.push(Number(pair[0]));
+        }
+        for (const b of bonuses) {
+          const related = gemSuitRelated[b] || [b];
+          if (related.some(a => attrs.has(Number(a)))) { out.push(Number(row.id)); break; }
+        }
+      }
+    } catch {}
+    return [...new Set(out)].slice(0, 4);
+  };
+  const gemSyncSuit = (targets) => {
+    const desired = gemDesiredSuits(targets);
+    const sig = desired.join(',');
+    if (gem.suitSig === sig) return;
+    if (!sig && gem.suitSig == null) { gem.suitSig = sig; return; }
+    gem.suitSig = sig;
+    try { window.netManager.send('artifact_gem.artifact_gem_choose_suit_c2s', { suit_list: desired }); } catch {}
   };
   const autoGemTick = () => {
     if (!state.autoArtifactGem || !canSend()) return;
@@ -3811,42 +3927,77 @@ main{touch-action:pan-y}
     if (now - bag.lastReq > 4000) requestBag();
     try { window.uiMgr?.getOpenView?.('GoodsGetView')?.close?.(); } catch {}
     if (!gem.loaded) { gem.status = 'Chờ dữ liệu phụ ma'; gem.cooldownUntil = now + 500; return; }
-    const keep = new Set((state.gemKeep || []).map(Number));
     const minQ = Number(state.gemQuality) || 8;
-    const total = Object.keys(gem.list).length;
-    const full = total >= GEM_MAX - 5;
+    const targets = Array.isArray(state.gemTargets) ? state.gemTargets : (state.gemTargets = []);
+    let pending = targets.filter(t => t && !t.done);
+    let justFound = null;
+    for (const g of Object.values(gem.list)) {
+      if (!g) continue;
+      for (const t of pending) {
+        if (!gemMatchesTarget(g, t, minQ)) continue;
+        t.done = true; t.kept = g.id;
+        gem.found[g.id] = true;
+        justFound = { t, g };
+        save();
+        break;
+      }
+      if (justFound) break;
+    }
+    if (justFound) {
+      gem.status = `Đã kiếm được: ${gemTargetLabel(justFound.t)} · chuyển mục tiêu tiếp theo`;
+      gem.cooldownUntil = now + 220;
+      pending = targets.filter(t => t && !t.done);
+      refreshGemTargets();
+    }
+    gemSyncSuit(pending);
+    const keepIds = new Set();
+    for (const t of targets) {
+      if (!t) continue;
+      if (t.kept) keepIds.add(Number(t.kept));
+      if (!t.done) {
+        for (const g of Object.values(gem.list)) if (g && gemMatchesTarget(g, t, minQ)) keepIds.add(Number(g.id));
+      }
+    }
     const sell = [];
-    let foundCount = 0;
-    gem.found = {};
     for (const id in gem.list) {
       const g = gem.list[id];
       if (!g) continue;
-      if (keep.size && gemHasKeep(g, keep)) {
-        gem.found[g.id] = true;
-        foundCount++;
-        continue;
-      }
       if (gem.equipped[g.id] || Number(g.is_lock) === 1 || Number(g.pos) > 0) continue;
-      if ((Number(g.quality) || 0) < minQ || (full && keep.size)) sell.push(g.id);
+      if (keepIds.has(Number(g.id))) continue;
+      if (targets.length) sell.push(g.id);
     }
     sell.sort((a, b) => (Number(gem.list[a]?.quality) || 0) - (Number(gem.list[b]?.quality) || 0) || a - b);
-    if (foundCount) gem.status = `Có ${foundCount} phụ ma mang buff đã chọn`;
     if (sell.length) {
       const ids = sell.slice(0, 50);
       gem.pending = { type: 'split', ids, at: now };
       gem.cooldownUntil = now + 300;
-      gem.status = `Bán ${ids.length} phụ ma dưới rarity ${minQ}`;
+      gem.status = `Bán ${ids.length} phụ ma không đúng yêu cầu`;
       try { nm.send('artifact_gem.artifact_gem_split_c2s', { cost_list: ids }); }
       catch { gem.pending = null; }
       return;
     }
-    if (!foundCount) gem.status = 'Đang kiếm phụ ma...';
+    if (!targets.length) gem.status = 'Thêm mục tiêu phụ ma ở tab Giữ buff';
+    else if (!pending.length) gem.status = 'Đã kiếm đủ phụ ma yêu cầu';
+    else if (!justFound) gem.status = `Đang kiếm: ${gemTargetLabel(pending[0])} · giữ ${keepIds.size}`;
     gem.cooldownUntil = now + 800;
   };
 
   // ============================================================
   // AUTO THỦ HỘ LINH: ghép mục tiêu, nâng max 5 sao, tái tạo max % bảng giữ
   // ============================================================
+  let spiritCostGlobal = null, spiritCostTried = false;
+  const spiritCostCfg = () => {
+    if (!spiritCostTried) {
+      spiritCostTried = true;
+      try {
+        Promise.resolve(window.System.import('chunks:///_virtual/ConfigGlobal.ts')).then(m => {
+          const cg = m?.ConfigGlobal || m?.default;
+          if (Array.isArray(cg?.spirit_attrbonus_cost)) spiritCostGlobal = cg.spirit_attrbonus_cost;
+        }).catch(() => {});
+      } catch {}
+    }
+    return Array.isArray(spiritCostGlobal) ? spiritCostGlobal : [1331, 1];
+  };
   let spiritAffixMaxTable = null, spiritAffixMaxMap = null;
   const spiritAffixMax = (attrId, group) => {
     const table = window.configSpirit_attrbonus_affix;
@@ -3917,137 +4068,384 @@ main{touch-action:pan-y}
     arr.sort((a, b) => (Number(b.level) || 0) - (Number(a.level) || 0) || Number(a.id) - Number(b.id));
     return arr[0] || null;
   };
-  const spiritTryLevelUp = (s, now, type = 'level') => {
-    if (!s) return false;
-    const level = Number(s.level) || 1;
-    const max = spiritMaxLevel(s.config_id);
-    if (level >= max) return false;
-    let row = null;
-    try { row = window.configSpirit_level?.getDataByKeys?.('spirit_id', Number(s.config_id), 'spirit_level', level); } catch {}
-    const cost = row?.expend_cost;
-    if (!Array.isArray(cost) || cost.length < 2) return false;
-    let need = Number(cost[0]) || 0;
-    const reqs = Array.isArray(cost[1]) ? cost[1] : [];
-    if (!(need > 0)) return false;
-    const useIds = [], itemIds = [];
-    for (const req of reqs) {
-      if (need <= 0) break;
-      if (!Array.isArray(req) || Number(req[0]) !== 2) continue;
-      const gid = Number(req[1]), have = getCount(gid);
-      const use = Math.min(need, have);
-      if (use > 0) { itemIds.push({ k: gid, v: use }); need -= use; }
+  const spiritLevelRow = (cfgId, level) => {
+    try { return window.configSpirit_level?.getDataByKeys?.('spirit_id', Number(cfgId), 'spirit_level', Number(level)) || null; } catch { return null; }
+  };
+  const spiritEligible = (s, ctx) => {
+    if (!s || s.id == null) return false;
+    if (ctx.targetId && s.id === ctx.targetId) return false;
+    if (ctx.used.has(s.id)) return false;
+    if (Number(s.is_lock) === 1 || ctx.battle.has(s.id)) return false;
+    return true;
+  };
+  const spiritSpecMatch = (s, spec) => {
+    if (!s || Number(s.level) !== Number(spec.level)) return false;
+    if (spec.cfgId) return Number(s.config_id) === Number(spec.cfgId);
+    const cfg = spiritCfg(s.config_id);
+    return !!cfg && Number(cfg.quality) === Number(spec.quality);
+  };
+  const spiritSpecName = (spec) => {
+    if (spec.cfgId) return spiritCfg(spec.cfgId)?.mame || ('#' + spec.cfgId);
+    return `chất lượng ${spec.quality} Lv.${spec.level}`;
+  };
+  const spiritPartOf = (cfgId) => {
+    try {
+      const cfg = spiritCfg(cfgId);
+      const part = cfg?.spirit_part_amount?.[0];
+      if (!Array.isArray(part)) return null;
+      return { gid: Number(part[0]), need: Number(part[1]) || 50 };
+    } catch { return null; }
+  };
+  const spiritCraftRows = () => {
+    try { return window.configSpirit_craft?.getDatas?.() || []; } catch { return []; }
+  };
+  const spiritCraftForTarget = (cfgId) => {
+    for (const c of spiritCraftRows()) {
+      if (!c || Number(c.craft_type) !== 1) continue;
+      const t = c.spirit_target_id;
+      if (Array.isArray(t) && Number(t[0]) === Number(cfgId)) return c;
     }
-    if (need > 0) {
-      const battle = spiritBattleIds();
-      for (const req of reqs) {
-        if (need <= 0) break;
-        if (!Array.isArray(req) || Number(req[0]) !== 1) continue;
-        const q = Number(req[1]), lv = Number(req[2]);
-        for (const m of Object.values(spirit.spirits)) {
-          if (need <= 0) break;
-          if (!m || m.id === s.id || Number(m.is_lock) === 1 || battle.has(m.id)) continue;
-          const cfg = spiritCfg(m.config_id);
-          if (!cfg || Number(cfg.quality) !== q || Number(m.level) !== lv) continue;
-          if (useIds.includes(m.id)) continue;
-          useIds.push(m.id); need--;
-        }
+    return null;
+  };
+  const spiritCraftCandidates = (spec) => {
+    const rows = spiritCraftRows();
+    if (spec.cfgId) { const c = spiritCraftForTarget(spec.cfgId); return c ? [c] : []; }
+    const q = Number(spec.quality);
+    if (q === 2) return rows.filter(c => Number(c?.craft_type) === 2 && Array.isArray(c.spirit_target_id) && Number(c.spirit_target_id[0]) === 2);
+    if (q === 3) return rows.filter(c => Number(c?.craft_type) === 2 && Array.isArray(c.spirit_target_id) && Number(c.spirit_target_id[0]) === 3);
+    if (q >= 4 && q <= 6) return rows.filter(c => Number(c?.craft_type) === 1 && Array.isArray(c.spirit_target_id) && Number(c.spirit_target_id[0]) === q);
+    return [];
+  };
+  const spiritRecipeScore = (craft, ctx) => {
+    let score = 0;
+    for (const entry of (craft?.minor_craft_material || [])) {
+      if (!Array.isArray(entry) || Number(entry[0]) !== 1 || !Array.isArray(entry[1])) continue;
+      const sid = Number(entry[1][0]), lv = Number(entry[1][1]) || 1;
+      if (Object.values(spirit.spirits).some(m => spiritEligible(m, ctx) && Number(m.config_id) === sid && Number(m.level) === lv)) score += 5;
+      const part = spiritPartOf(sid);
+      if (part && getCount(part.gid) >= part.need) score += 3;
+    }
+    try {
+      const tgt = Number(craft?.spirit_target_id?.[0]) || 0;
+      const cfg = tgt ? spiritCfg(tgt) : null;
+      if (cfg && Number(cfg.quality) === 6) {
+        const owned = Object.values(spirit.spirits).some(m => Number(m.config_id) === tgt);
+        if (!owned) score += 1;
       }
+    } catch {}
+    return score;
+  };
+  const spiritActivateShards = (spec, ctx, now) => {
+    const cfgs = [];
+    try {
+      for (const r of (window.configSpirit?.getDatas?.() || [])) {
+        if (!r || r.spirit_id == null) continue;
+        if (spec.cfgId) { if (Number(r.spirit_id) !== Number(spec.cfgId)) continue; }
+        else if (Number(r.quality) !== Number(spec.quality)) continue;
+        cfgs.push(r);
+      }
+    } catch {}
+    let best = null, bestCount = 0;
+    for (const cfg of cfgs) {
+      const part = spiritPartOf(cfg.spirit_id);
+      if (!part || !(part.need > 0)) continue;
+      const count = Math.floor(getCount(part.gid) / part.need);
+      if (count > bestCount) { best = { cfg, part }; bestCount = count; }
     }
-    if (need > 0) return false;
-    spirit.pending = { type, id: s.id, at: now };
-    spirit.cooldownUntil = now + 280;
-    spirit.status = `Nâng sao ${spiritCfg(s.config_id)?.mame || s.config_id} (${level}→${level + 1})`;
-    try { window.netManager.send('spirit.spirit_level_c2s', { spirit_id: s.id, use_ids: useIds, item_ids: itemIds }); }
+    if (!best || !(bestCount > 0)) return false;
+    const room = Math.max(0, 950 - Object.keys(spirit.spirits).length);
+    const count = Math.min(bestCount, room, 999);
+    if (!(count > 0)) return false;
+    spirit.pending = { type: 'active', id: Number(best.cfg.spirit_id), at: now };
+    spirit.cooldownUntil = now + 380;
+    spirit.status = `Kích hoạt ${best.cfg.mame || best.cfg.spirit_id} x${count}`;
+    try { window.netManager.send('spirit.spirit_active_c2s', { active_list: [{ k: Number(best.cfg.spirit_id), v: count }] }); }
     catch { spirit.pending = null; return false; }
     return true;
   };
-  const findSpiritCraft = (targetId) => {
-    try {
-      for (const t of (window.configSpirit_craft_target?.getDatas?.() || [])) {
-        const g = t?.spirit_group;
-        if (!Array.isArray(g) || Number(g[0]) !== 1 || !Array.isArray(g[1])) continue;
-        for (const cid of g[1]) {
-          const craft = window.configSpirit_craft?.getDataByKey?.(Number(cid));
-          if (craft && Number(craft.spirit_target_id?.[0]) === Number(targetId)) return craft;
+  const spiritDrawTickets = (now) => {
+    const have = getCount(1330);
+    if (!(have > 0)) return false;
+    let cost = 1;
+    try { cost = Number(window.configSpirit_draw?.getDataByKey?.(1)?.cost?.[1]) || 1; } catch {}
+    const room = Math.max(0, 950 - Object.keys(spirit.spirits).length);
+    const n = Math.min(999, Math.floor(have / Math.max(1, cost)), room);
+    if (!(n > 0)) return false;
+    spirit.pending = { type: 'draw', at: now };
+    spirit.cooldownUntil = now + 900;
+    spirit.status = `Triệu hồi thủ hộ linh x${n}`;
+    try { window.netManager.send('spirit.spirit_draw_c2s', { draw_id: 1, count: 10000 + n }); }
+    catch { spirit.pending = null; return false; }
+    return true;
+  };
+
+  const spiritEnsureSpirit = (spec, ctx, now) => {
+    if (!spec || !(Number(spec.level) > 0)) return { ok: false, reason: 'Yêu cầu không hợp lệ' };
+    if ((ctx.depth || 0) > 24) return { ok: false, reason: 'Đang chuẩn bị nguyên liệu' };
+    let best = null;
+    for (const s of Object.values(spirit.spirits)) {
+      if (!spiritEligible(s, ctx)) continue;
+      if (!spiritSpecMatch(s, spec)) continue;
+      if (!best || Number(s.level) > Number(best.level) || (Number(s.level) === Number(best.level) && s.id < best.id)) best = s;
+    }
+    if (best) { ctx.used.add(best.id); return { ok: true, id: best.id }; }
+    if (Number(spec.level) > 1) {
+      const lowers = Object.values(spirit.spirits).filter(s => {
+        if (!spiritEligible(s, ctx)) return false;
+        if (Number(s.level) >= Number(spec.level)) return false;
+        if (spec.cfgId) return Number(s.config_id) === Number(spec.cfgId);
+        return Number(spiritCfg(s.config_id)?.quality) === Number(spec.quality);
+      });
+      lowers.sort((a, b) => Number(b.level) - Number(a.level) || a.id - b.id);
+      if (lowers.length) {
+        const res = spiritTryLevelUpOne(lowers[0], ctx, now);
+        if (res.sent) return res;
+        return res;
+      }
+    }
+    if (spiritActivateShards(spec, ctx, now)) return { sent: true };
+    let lastReason = '';
+    const cands = spiritCraftCandidates(spec);
+    if (cands.length) {
+      cands.sort((a, b) => spiritRecipeScore(b, ctx) - spiritRecipeScore(a, ctx));
+      for (const craft of cands) {
+        const res = spiritEnsureCraft(craft, ctx, now);
+        if (res.sent) return res;
+        if (res.ok) return res;
+        if (res.reason) lastReason = res.reason;
+      }
+    }
+    if (spec.cfgId) {
+      const cfg = spiritCfg(spec.cfgId);
+      if (cfg && Number(cfg.quality) <= 3) {
+        const q = Number(cfg.quality);
+        const crafts = spiritCraftRows().filter(c => Number(c?.craft_type) === 2 && Array.isArray(c.spirit_target_id) && Number(c.spirit_target_id[0]) === q);
+        for (const craft of crafts) {
+          const res = spiritEnsureCraft(craft, ctx, now);
+          if (res.sent) return res;
+          if (res.ok) return res;
+          if (res.reason) lastReason = res.reason;
         }
       }
-    } catch {}
-    return null;
+    }
+    if (spiritDrawTickets(now)) return { sent: true };
+    return { ok: false, reason: lastReason || `Chờ thêm ${spiritSpecName(spec)}` };
   };
-  const spiritCraftReqs = (craft) => {
+
+  const spiritEnsureGoods = (gid, need, ctx, now) => {
+    gid = Number(gid); need = Number(need) || 0;
+    if (!(need > 0)) return { ok: true };
+    const have = getCount(gid);
+    if (have >= need) return { ok: true };
+    const missing = need - have;
+    if ((spirit.goodsBlocked?.[gid] || 0) > now) return { ok: false, reason: `Chờ ${window.configGoods?.getDataByKey?.(gid)?.name || gid}` };
+    if (gid !== 1337 && spirit.buyLast && spirit.buyLast.gid === gid) {
+      const waited = now - spirit.buyLast.at;
+      if (waited < 1600) return { ok: false, reason: `Chờ mua ${window.configGoods?.getDataByKey?.(gid)?.name || gid}` };
+      spirit.goodsBlocked[gid] = now + 30000;
+      spirit.buyLast = null;
+      return { ok: false, reason: `Chờ ${window.configGoods?.getDataByKey?.(gid)?.name || gid}` };
+    }
+    if (gid === 1337) {
+      const targetId = ctx.targetId;
+      if (targetId && spirit.spirits[targetId] && Number(spiritCfg(targetId)?.quality) === 6) {
+        const craft = spiritCraftForTarget(targetId);
+        if (craft) return spiritEnsureCraft(craft, ctx, now, `Ghép trùng ${spiritCfg(targetId)?.mame || targetId} → Linh Huy`);
+      }
+      return { ok: false, reason: 'Chờ Linh Huy' };
+    }
+    try {
+      const rows = window.configMall?.getDatas?.() || [];
+      for (const row of rows) {
+        if (!row || !Array.isArray(row.reward)) continue;
+        if (!row.reward.some(x => Array.isArray(x) && Number(x[0]) === gid)) continue;
+        const price = row.price;
+        if (!Array.isArray(price) || !(Number(price[0]) > 0)) continue;
+        const cur = Number(price[0]), per = Math.max(1, Number(price[1]) || 1);
+        const limit = Number(row.limit) || missing;
+        const num = Math.min(missing, Math.max(1, limit), 999);
+        if (getCount(cur) < per * num) continue;
+        spirit.pending = { type: 'buy', gid, at: now };
+        spirit.cooldownUntil = now + 700;
+        spirit.status = `Mua ${window.configGoods?.getDataByKey?.(gid)?.name || gid} x${num}`;
+        try {
+          window.netManager.send('shop.shop_buy_c2s', { shop_type: Number(row.type), shop_id: Number(row.id), num });
+          return { sent: true };
+        } catch { spirit.pending = null; }
+      }
+    } catch {}
+    return { ok: false, reason: `Chờ ${window.configGoods?.getDataByKey?.(gid)?.name || gid}` };
+  };
+
+  const spiritEnsureCraft = (craft, ctx, now, statusLabel) => {
+    if (!craft) return { ok: false, reason: 'Không có công thức' };
     const reqs = [];
     const main = craft.main_craft_material;
-    if (!Array.isArray(main) || main.length < 2) return null;
-    reqs.push({ type: 0, quality: Number(main[0]), level: Number(main[1]), count: 1 });
+    if (!Array.isArray(main) || main.length < 2) return { ok: false, reason: 'Công thức lỗi' };
+    if (Number(craft.craft_type) === 2) {
+      const q = Number(main[0]), lv = Number(main[1]) || 1;
+      let needPer = 1;
+      for (const entry of (craft.minor_craft_material || [])) {
+        if (!Array.isArray(entry) || Number(entry[0]) !== 2 || !Array.isArray(entry[1])) continue;
+        if (Number(entry[1][0]) === q && (Number(entry[1][1]) || 1) === lv) needPer += Number(entry[1][2]) || 1;
+      }
+      const pool = Object.values(spirit.spirits)
+        .filter(s => spiritEligible(s, ctx) && Number(s.level) === lv && Number(spiritCfg(s.config_id)?.quality) === q)
+        .sort((a, b) => a.id - b.id);
+      if (needPer > 1 && pool.length >= needPer) {
+        const batches = Math.min(50, Math.floor(pool.length / needPer));
+        const list = [];
+        let idx = 0;
+        for (let b = 0; b < batches; b++) {
+          const ids = [];
+          for (let i = 0; i < needPer; i++) { const s = pool[idx++]; ids.push(s.id); ctx.used.add(s.id); }
+          list.push({ craft_id: Number(craft.id), main_spirit_id: ids[0], id_list: ids.slice(1) });
+        }
+        spirit.pending = { type: 'craft', at: now, id: 0 };
+        spirit.cooldownUntil = now + 320;
+        spirit.status = `Ghép thủ hộ linh chất lượng ${q + 1} x${batches}`;
+        try {
+          window.netManager.send('spirit.spirit_craft_c2s', { craft_list: list });
+          return { sent: true };
+        } catch { spirit.pending = null; }
+      }
+    }
+    reqs.push({ kind: 0, quality: Number(main[0]), level: Number(main[1]), count: 1 });
     for (const entry of (craft.minor_craft_material || [])) {
       if (!Array.isArray(entry) || !Array.isArray(entry[1])) continue;
       const kind = Number(entry[0]), p = entry[1];
-      if (kind === 1) reqs.push({ type: 1, spiritId: Number(p[0]), level: Number(p[1]), count: Number(p[2]) || 1 });
-      else if (kind === 2) reqs.push({ type: 2, quality: Number(p[0]), level: Number(p[1]), count: Number(p[2]) || 1 });
-      else if (kind === 3) reqs.push({ type: 3, goodsId: Number(p[0]), count: Number(p[1]) || 1 });
+      if (kind === 1) reqs.push({ kind: 1, cfgId: Number(p[0]), level: Number(p[1]), count: Number(p[2]) || 1 });
+      else if (kind === 2) reqs.push({ kind: 2, quality: Number(p[0]), level: Number(p[1]), count: Number(p[2]) || 1 });
+      else if (kind === 3) reqs.push({ kind: 3, goodsId: Number(p[0]), count: Number(p[1]) || 1 });
     }
-    return reqs;
-  };
-  const spiritCraftTry = (craft, targetId, now) => {
-    const reqs = spiritCraftReqs(craft);
-    if (!reqs) return 'Không có công thức ghép';
     for (const r of reqs) {
-      if (r.type === 3 && getCount(r.goodsId) < r.count) {
-        const name = window.configGoods?.getDataByKey?.(r.goodsId)?.name || r.goodsId;
-        return `Thiếu nguyên liệu ghép: ${name}`;
-      }
+      if (r.kind !== 3) continue;
+      const res = spiritEnsureGoods(r.goodsId, r.count, ctx, now);
+      if (res.sent) return res;
+      if (!res.ok) return res;
     }
-    const battle = spiritBattleIds();
-    const used = new Set();
     const cards = [];
+    const childCtx = { used: new Set(ctx.used), battle: ctx.battle, targetId: ctx.targetId, depth: (ctx.depth || 0) + 1 };
+    if (childCtx.depth > 24) return { ok: false, reason: 'Đang chuẩn bị nguyên liệu' };
     for (const r of reqs) {
-      if (r.type === 3) continue;
+      if (r.kind === 3) continue;
       for (let i = 0; i < r.count; i++) {
-        let match = null;
-        for (const m of Object.values(spirit.spirits)) {
-          if (!m || m.id === targetId || Number(m.is_lock) === 1 || battle.has(m.id) || used.has(m.id)) continue;
-          if (r.type === 1) {
-            if (Number(m.config_id) !== r.spiritId || Number(m.level) !== r.level) continue;
-          } else {
-            const cfg = spiritCfg(m.config_id);
-            if (!cfg || Number(cfg.quality) !== r.quality || Number(m.level) !== r.level) continue;
-          }
-          match = m; break;
-        }
-        if (match) { used.add(match.id); cards.push(match.id); continue; }
-        if (r.type === 0 && r.level > 1 && cards.length === 0) {
-          const spares = Object.values(spirit.spirits).filter(m => {
-            if (!m || Number(m.level) >= r.level || Number(m.is_lock) === 1 || battle.has(m.id)) return false;
-            return Number(spiritCfg(m.config_id)?.quality) === r.quality;
-          });
-          spares.sort((a, b) => (Number(b.level) || 0) - (Number(a.level) || 0));
-          for (const spare of spares) {
-            if (spiritTryLevelUp(spare, now, 'prep')) return 'prep';
-          }
-          return `Thiếu nguyên liệu chính: chất lượng ${r.quality} Lv.${r.level}`;
-        }
-        if (r.type === 1) return `Thiếu nguyên liệu ghép: ${spiritCfg(r.spiritId)?.mame || r.spiritId} Lv.${r.level}`;
-        return `Thiếu nguyên liệu ghép: chất lượng ${r.quality} Lv.${r.level}`;
+        const spec = r.kind === 0 ? { quality: r.quality, level: r.level }
+          : r.kind === 1 ? { cfgId: r.cfgId, level: r.level }
+          : { quality: r.quality, level: r.level };
+        const res = spiritEnsureSpirit(spec, childCtx, now);
+        if (res.sent) return res;
+        if (!res.ok) return res;
+        cards.push(res.id);
+        childCtx.used.add(res.id);
       }
     }
-    spirit.pending = { type: 'craft', id: targetId, at: now };
-    spirit.cooldownUntil = now + 300;
-    spirit.status = `Ghép ${spiritCfg(targetId)?.mame || targetId}`;
+    if (!cards.length) return { ok: false, reason: 'Công thức lỗi' };
+    const targetCfgId = Number(craft.spirit_target_id?.[0]) || 0;
+    spirit.pending = { type: 'craft', at: now, id: targetCfgId };
+    spirit.cooldownUntil = now + 380;
+    spirit.status = statusLabel || `Ghép ${spiritCfg(targetCfgId)?.mame || targetCfgId}`;
     try {
       window.netManager.send('spirit.spirit_craft_c2s', {
-        craft_list: [{ craft_id: Number(craft.id), main_spirit_id: cards[0] || 0, id_list: cards.slice(1) }]
+        craft_list: [{ craft_id: Number(craft.id), main_spirit_id: cards[0], id_list: cards.slice(1) }]
       });
-    } catch { spirit.pending = null; return 'Lỗi gửi ghép'; }
-    return 'sent';
+    } catch { spirit.pending = null; return { ok: false, reason: 'Lỗi gửi ghép' }; }
+    return { sent: true };
+  };
+
+  const spiritTryLevelUpOne = (s, ctx, now) => {
+    if (!s) return { ok: false, reason: 'Không có thủ hộ linh' };
+    const level = Number(s.level) || 1;
+    const max = spiritMaxLevel(s.config_id);
+    if (level >= max) return { ok: false, reason: 'Đã max sao' };
+    const row = spiritLevelRow(s.config_id, level);
+    const cost = row?.expend_cost;
+    if (!Array.isArray(cost) || cost.length < 2) return { ok: false, reason: 'Chờ dữ liệu nâng sao' };
+    const needTotal = Number(cost[0]) || 0;
+    const reqs = Array.isArray(cost[1]) ? cost[1] : [];
+    if (!(needTotal > 0)) return { ok: false, reason: 'Chờ dữ liệu nâng sao' };
+    let need = needTotal;
+    const useIds = [], itemIds = [];
+    const goodsReqs = reqs.filter(r => Array.isArray(r) && Number(r[0]) === 2);
+    const spiritReqs = reqs.filter(r => Array.isArray(r) && Number(r[0]) === 1);
+    for (const r of goodsReqs) {
+      if (need <= 0) break;
+      const gid = Number(r[1]);
+      const use = Math.min(need, getCount(gid));
+      if (use > 0) { itemIds.push({ k: gid, v: use }); need -= use; }
+    }
+    for (const r of spiritReqs) {
+      if (need <= 0) break;
+      const q = Number(r[1]), lv = Number(r[2]) || 1;
+      const cands = Object.values(spirit.spirits).filter(m => m && m.id !== s.id && spiritEligible(m, ctx) && Number(m.level) === lv && Number(spiritCfg(m.config_id)?.quality) === q);
+      cands.sort((a, b) => a.id - b.id);
+      for (const m of cands) {
+        if (need <= 0) break;
+        ctx.used.add(m.id);
+        useIds.push(m.id); need--;
+      }
+    }
+    let lastReason = '';
+    if (need > 0) {
+      for (const r of spiritReqs) {
+        if (need <= 0) break;
+        const q = Number(r[1]), lv = Number(r[2]) || 1;
+        for (let guard = 0; guard < 20 && need > 0; guard++) {
+          const childCtx = { used: new Set(ctx.used), battle: ctx.battle, targetId: ctx.targetId, depth: (ctx.depth || 0) + 1 };
+          const res = spiritEnsureSpirit({ quality: q, level: lv }, childCtx, now);
+          if (res.sent) return res;
+          if (!res.ok) { if (res.reason) lastReason = res.reason; break; }
+          ctx.used.add(res.id);
+          useIds.push(res.id); need--;
+        }
+      }
+    }
+    if (need > 0) {
+      for (const r of goodsReqs) {
+        if (need <= 0) break;
+        const gid = Number(r[1]);
+        const childCtx = { used: new Set(ctx.used), battle: ctx.battle, targetId: ctx.targetId, depth: (ctx.depth || 0) + 1 };
+        const res = spiritEnsureGoods(gid, need, childCtx, now);
+        if (res.sent) return res;
+        if (!res.ok) { if (res.reason) lastReason = res.reason; continue; }
+        const use = Math.min(need, getCount(gid));
+        if (use > 0) { itemIds.push({ k: gid, v: use }); need -= use; }
+      }
+    }
+    if (need > 0) return { ok: false, reason: lastReason || `Chờ nguyên liệu nâng sao ${spiritCfg(s.config_id)?.mame || s.config_id}` };
+    spirit.pending = { type: 'level', id: s.id, at: now };
+    spirit.cooldownUntil = now + 380;
+    spirit.status = `Nâng sao ${spiritCfg(s.config_id)?.mame || s.config_id} (${level}→${level + 1})`;
+    try { window.netManager.send('spirit.spirit_level_c2s', { spirit_id: s.id, use_ids: useIds, item_ids: itemIds }); }
+    catch { spirit.pending = null; return { ok: false, reason: 'Lỗi gửi nâng sao' }; }
+    return { sent: true };
+  };
+
+  const spiritAffixCfg = (id) => { try { return window.configSpirit_attrbonus_affix?.getDataByKey?.(Number(id)) || null; } catch { return null; } };
+  const spiritAffixAttrs = (group) => {
+    try {
+      const set = new Set();
+      for (const r of (window.configSpirit_attrbonus_affix?.getDatas?.() || [])) if (r && Number(r.affix_group) === Number(group)) set.add(Number(r.attr_id));
+      return [...set].filter(Boolean).sort((a, b) => a - b);
+    } catch { return []; }
+  };
+  const spiritAffixPct = (affixId, attrList) => {
+    const cfg = spiritAffixCfg(affixId), a = attrList?.[0];
+    if (!cfg || !a) return 0;
+    const max = Number(cfg.value?.[1]) || 0;
+    return max > 0 ? Number(a.v) / max : 0;
+  };
+  const spiritBulkPos = (slot, lowest, wanted, attrs) => {
+    let bits = 0;
+    for (let i = 0; i < attrs.length && i < 16; i++) if (wanted.includes(attrs[i])) bits += 2 ** i;
+    return Number(slot) + 64 * (1 + 2 * (Number(lowest) || 0) + 16 * bits);
   };
   const spiritTryReshape = (s, now) => {
     if (!s || !Array.isArray(s.pos_list) || !s.pos_list.length) return false;
-    let hasCond = false, slotAmount = 0;
-    try {
-      const row = window.configSpirit_level?.getDataByKeys?.('spirit_id', Number(s.config_id), 'spirit_level', Number(s.level));
-      slotAmount = Number(row?.slot_amount) || 0;
-    } catch {}
+    let slotAmount = 0;
+    try { slotAmount = Number(spiritLevelRow(s.config_id, s.level)?.slot_amount) || 0; } catch {}
     const positions = s.pos_list.slice().sort((a, b) => Number(a.pos) - Number(b.pos));
+    let anyCond = false, pendingSlot = null, allMax = true;
     for (const slot of positions) {
       const pos = Number(slot?.pos);
       if (!(pos > 0)) continue;
@@ -4055,64 +4453,118 @@ main{touch-action:pan-y}
       let group = 0;
       try { group = Number(window.configSpirit_attrbonus_slot?.getDataByKey?.(pos)?.affix_group) || 0; } catch {}
       if (!group) continue;
-      if (!spiritAutoCond(group)) continue;
-      hasCond = true;
-      if (spiritCandidateOk(slot.cur_id, slot.cur_attr_list)) continue;
-      if (spiritCandidateOk(slot.reshape_id, slot.reshape_attr_list)) {
-        spirit.pending = { type: 'replace', id: s.id, pos, at: now };
-        spirit.cooldownUntil = now + 240;
-        spirit.status = `Nhận tái tạo ô ${pos}`;
-        try { window.netManager.send('spirit.spirit_reshape_replace_c2s', { spirit_id: s.id, pos }); }
-        catch { spirit.pending = null; }
-        return true;
+      const cond = spiritAutoCond(group);
+      const curCfg = spiritAffixCfg(slot.cur_id), curAttr = slot.cur_attr_list?.[0];
+      if (cond) anyCond = true;
+      const groupAttrs = spiritAffixAttrs(group);
+      const wanted = cond && cond.toggleAttr && cond.attrList.length ? cond.attrList.map(Number).filter(a => groupAttrs.includes(a)) : (curAttr ? [Number(curAttr.k)] : []);
+      const lowest = cond && cond.toggleQuality ? Number(cond.quality) || 0 : 0;
+      const maxVal = curAttr ? spiritAffixMax(curAttr.k, group) : 0;
+      const curMaxed = !!(curAttr && curCfg && maxVal > 0 && Number(curAttr.v) >= maxVal
+        && (!cond || !cond.toggleQuality || Number(curCfg.quality) >= Number(cond.quality))
+        && (!cond || !cond.toggleAttr || cond.attrList.includes(Number(curAttr.k))));
+      if (curMaxed) continue;
+      allMax = false;
+      const candCfg = spiritAffixCfg(slot.reshape_id), candAttr = slot.reshape_attr_list?.[0];
+      if (candCfg && candAttr) {
+        const candPct = spiritAffixPct(slot.reshape_id, slot.reshape_attr_list);
+        const curPct = curCfg && curAttr ? spiritAffixPct(slot.cur_id, slot.cur_attr_list) : 0;
+        const curWanted = !cond || !cond.toggleAttr || !cond.attrList.length || (curAttr && cond.attrList.includes(Number(curAttr.k)));
+        const candWanted = !cond || !cond.toggleAttr || !cond.attrList.length || cond.attrList.includes(Number(candAttr.k));
+        const candQualityOk = !cond || !cond.toggleQuality || Number(candCfg.quality) >= Number(cond.quality);
+        const better = candQualityOk && (!curAttr ? true : (candWanted && !curWanted ? true : (candWanted === curWanted && candPct > curPct + 1e-9)));
+        const candMax = Number(candAttr.v) >= spiritAffixMax(candAttr.k, group);
+        if (better || (candMax && candWanted && candQualityOk)) {
+          spirit.pending = { type: 'replace', id: s.id, pos, at: now };
+          spirit.cooldownUntil = now + 300;
+          spirit.status = `Nhận tái tạo ô ${pos} (${Math.round(spiritAffixPct(slot.reshape_id, slot.reshape_attr_list) * 100)}%)`;
+          try { window.netManager.send('spirit.spirit_reshape_replace_c2s', { spirit_id: s.id, pos }); }
+          catch { spirit.pending = null; }
+          return true;
+        }
       }
-      if (getCount(1331) < 1) { spirit.status = 'Hết đá tái tạo'; spirit.cooldownUntil = now + 1500; return false; }
-      spirit.pending = { type: 'reshape', id: s.id, pos, at: now };
-      spirit.cooldownUntil = now + 260;
-      spirit.status = `Tái tạo ${spiritCfg(s.config_id)?.mame || s.config_id} ô ${pos}`;
-      try { window.netManager.send('spirit.spirit_reshape_c2s', { spirit_id: s.id, pos }); }
-      catch { spirit.pending = null; }
-      return true;
+      if (!pendingSlot) pendingSlot = { pos, group, cond, lowest, wanted, groupAttrs };
+      else break;
     }
-    spirit.status = hasCond ? 'Đã max % buff trong bảng giữ' : 'Chưa có bảng giữ Tự Động Ngăn Cản';
-    return false;
+    if (!pendingSlot) {
+      if (!allMax) { spirit.status = 'Chờ dữ liệu ô tái tạo'; spirit.cooldownUntil = now + 700; return false; }
+      spirit.status = anyCond ? 'Đã max buff các ô theo bảng giữ' : 'Đã max buff thủ hộ linh';
+      return false;
+    }
+    let stone = 1331, price = 1;
+    try {
+      const cfg = spiritCostCfg();
+      if (Array.isArray(cfg)) { stone = Number(cfg[0]) || stone; price = Math.max(1, Number(cfg[1]) || 1); }
+    } catch {}
+    const affordable = Math.min(999, Math.floor(getCount(stone) / price));
+    if (!(affordable > 0)) { spirit.status = 'Hết đá tái tạo'; spirit.cooldownUntil = now + 2000; return false; }
+    const encoded = spiritBulkPos(pendingSlot.pos, pendingSlot.lowest, pendingSlot.wanted, pendingSlot.groupAttrs);
+    spirit.pending = { type: 'reshape', id: s.id, pos: pendingSlot.pos, at: now };
+    spirit.cooldownUntil = now + 700;
+    spirit.status = `Tái tạo x${affordable} ô ${pendingSlot.pos}`;
+    try { window.netManager.send('spirit.spirit_reshape_c2s', { spirit_id: s.id, pos: encoded }); }
+    catch { spirit.pending = null; }
+    return true;
   };
+
   const autoSpiritTick = () => {
     if ((!state.autoSpirit && !state.autoSpiritReshape) || !canSend()) return;
     const nm = window.netManager, now = Date.now();
     if (now < spirit.cooldownUntil) return;
+    if (now < (spirit.waitInfoUntil || 0)) return;
     if (spirit.pending) {
-      if (now - spirit.pending.at > 3000) {
+      const p = spirit.pending;
+      if (p.softAt && now - p.softAt > 600) {
         spirit.pending = null;
         spirit.lastReq = 0;
-        spirit.cooldownUntil = now + 600;
+        spirit.cooldownUntil = now + 160;
+        return;
+      }
+      if (now - p.at > (p.type === 'reshape' ? 3200 : 3600)) {
+        if (p.type === 'buy' && p.gid) spirit.goodsBlocked[p.gid] = now + 60000;
+        spirit.pending = null;
+        spirit.lastReq = 0;
+        spirit.cooldownUntil = now + 550;
       } else return;
     }
     if (now - bag.lastReq > 4000) requestBag();
     if (now - spirit.lastReq > 8000) {
       spirit.lastReq = now;
+      spirit.waitInfoUntil = now + 600;
       try { nm.send('spirit.spirit_info_c2s', {}); } catch {}
-    }
-    if (!spirit.loaded) { spirit.status = 'Chờ dữ liệu thủ hộ linh'; spirit.cooldownUntil = now + 500; return; }
-    const target = Number(state.spiritTarget) || 0;
-    if (!target) { spirit.status = 'Chọn thủ hộ linh mục tiêu'; spirit.cooldownUntil = now + 1000; return; }
-    ensureRole(now);
-    const targetSpirit = spiritFindTarget(target);
-    if (!targetSpirit) {
-      if (!state.autoSpirit) { spirit.status = 'Chưa có thủ hộ linh đã chọn'; spirit.cooldownUntil = now + 1000; return; }
-      const craft = findSpiritCraft(target);
-      if (!craft) { spirit.status = 'Không có công thức ghép'; spirit.cooldownUntil = now + 2000; return; }
-      const res = spiritCraftTry(craft, target, now);
-      if (res === 'sent' || res === 'prep') return;
-      spirit.status = res;
-      spirit.cooldownUntil = now + 1200;
+      if (!spirit.loaded) { spirit.status = 'Chờ dữ liệu thủ hộ linh'; spirit.cooldownUntil = now + 500; }
       return;
     }
+    if (!spirit.loaded) { spirit.status = 'Chờ dữ liệu thủ hộ linh'; spirit.cooldownUntil = now + 500; return; }
+    try { window.uiMgr?.getOpenView?.('SpiritShowView')?.close?.(); } catch {}
+    try { window.uiMgr?.getOpenView?.('SpiritUpgradeResultView')?.close?.(); } catch {}
+    const target = Number(state.spiritTarget) || 0;
+    ensureRole(now);
+    const battle = spiritBattleIds();
+    let targetSpirit = target ? spiritFindTarget(target) : null;
+    if (!targetSpirit && state.autoSpiritReshape && !state.autoSpirit) {
+      const curId = Number(spirit.tabs[spirit.curTab]?.spirit_id)
+        || Number(Object.values(spirit.tabs).map(t => Number(t?.spirit_id)).find(Boolean)) || 0;
+      if (curId && spirit.spirits[curId]) targetSpirit = spirit.spirits[curId];
+    }
+    if (!target && !targetSpirit) { spirit.status = 'Chọn thủ hộ linh mục tiêu'; spirit.cooldownUntil = now + 1000; return; }
+    if (!targetSpirit) {
+      if (!target || !state.autoSpirit) { spirit.status = 'Chưa có thủ hộ linh đã chọn'; spirit.cooldownUntil = now + 1000; return; }
+      const ctx = { used: new Set(), battle, targetId: 0, depth: 0 };
+      const res = spiritEnsureSpirit({ cfgId: target, level: 1 }, ctx, now);
+      if (res.sent) return;
+      if (res.ok) targetSpirit = spirit.spirits[res.id] || spiritFindTarget(target);
+      else { spirit.status = res.reason || 'Đang chuẩn bị nguyên liệu'; spirit.cooldownUntil = now + 1000; return; }
+      if (!targetSpirit) { spirit.lastReq = 0; spirit.cooldownUntil = now + 260; return; }
+    }
+    const tctx = { used: new Set(), battle, targetId: targetSpirit.id, depth: 0 };
     if (state.autoSpirit) {
-      const max = spiritMaxLevel(target);
+      const targetCfg = Number(target) || Number(targetSpirit.config_id) || 0;
+      const max = spiritMaxLevel(targetCfg);
       if (Number(targetSpirit.level) < max) {
-        if (spiritTryLevelUp(targetSpirit, now, 'level')) return;
-        spirit.status = `Thiếu nguyên liệu nâng sao ${spiritCfg(target)?.mame || target}`;
+        const res = spiritTryLevelUpOne(targetSpirit, tctx, now);
+        if (res.sent) return;
+        spirit.status = res.reason || 'Đang chuẩn bị nâng sao';
         spirit.cooldownUntil = now + 1200;
         return;
       }
@@ -4123,7 +4575,7 @@ main{touch-action:pan-y}
       spirit.cooldownUntil = now + 1200;
       return;
     }
-    spirit.status = `Thủ hộ linh ${spiritCfg(target)?.mame || target} đã max sao`;
+    spirit.status = `Thủ hộ linh ${spiritCfg(targetSpirit.config_id)?.mame || targetSpirit.config_id} đã max sao`;
     spirit.cooldownUntil = now + 1000;
   };
 
@@ -4186,13 +4638,15 @@ main{touch-action:pan-y}
       }
     }
     if (dung.pending) {
-      if (now - dung.pending.at > 2500) {
+      if (now - dung.pending.at > (dung.pending.sweep ? 3000 : 2500)) {
         const type = dung.pending.type;
+        const wasSweep = !!dung.pending.sweep;
         dung.pending = null;
-        dung.blocked[type] = now + 8000;
+        if (wasSweep) dung.cooldownUntil = now + 1200;
+        else dung.blocked[type] = now + 8000;
         try { ui.getOpenView?.('DungeonLevelView')?.close?.(); } catch {}
         try { ui.getOpenView?.('SoloHardEnterView')?.close?.(); } catch {}
-        dung.status = 'Không vào được, thử lại...';
+        dung.status = wasSweep ? 'Càn quét chưa xong, thử lại...' : 'Không vào được, thử lại...';
       }
       return;
     }
@@ -4200,6 +4654,34 @@ main{touch-action:pan-y}
     try { ui.getOpenView?.('DungeonLevelView')?.close?.(); } catch {}
     try { ui.getOpenView?.('SoloHardEnterView')?.close?.(); } catch {}
     if (wanted === 57 && !dung.list[57]) dung.list[57] = { type: 57, max_level: 1, cur_level: 0, ext: [] };
+    if (wanted === 22 && state.autoArtifactGem) {
+      const d22 = dung.list[22];
+      if (d22) {
+        const maxL = Number(d22.max_level) || 0;
+        let totalMax = 25;
+        try {
+          const rows = window.configArtifact_gem_chapter?.getDatas?.() || [];
+          if (rows.length) totalMax = rows.reduce((m, r) => Math.max(m, Number(r.id) || 0), 0) || totalMax;
+        } catch {}
+        const ticket = DUNG_TICKET[22];
+        if (maxL >= totalMax && getCount(ticket) > 0) {
+          let sweepLevel = maxL;
+          const hasExt = Array.isArray(d22.ext) && d22.ext.some(x => Number(x?.k) === 9 && Number(x?.v) === maxL);
+          if (!hasExt) sweepLevel = Math.max(2, maxL - 1);
+          if (sweepLevel >= 2) {
+            if (now - dung.lastEnterAt < 1200) return;
+            dung.lastEnterAt = now;
+            dung.pending = { type: 22, level: sweepLevel, dungeon_id: 22, sweep: true, at: now };
+            dung.cooldownUntil = now + 2200;
+            dung.claimUntil = now + 3500;
+            dung.status = `Càn quét Thần Điện Hỏa Diệm · tầng ${sweepLevel}`;
+            try { nm.send('dungeon.dungeon_sweep_c2s', { type: 22, dungeon_id: sweepLevel, sweep_num: 1 }); }
+            catch { dung.pending = null; }
+            return;
+          }
+        }
+      }
+    }
     const types = Object.values(dung.list)
       .map(d => Number(d?.type))
       .filter(t => DUNG_TYPES.includes(t) && dung.list[t] && (!wanted || t === wanted))
@@ -4369,7 +4851,7 @@ main{touch-action:pan-y}
     let type = 0;
     if (mode === '10') { if (cnt >= 10) type = 10; }
     else if (mode === '1') { if (cnt >= 1) type = 1; }
-    else { if (cnt >= 1) type = Math.min(999, cnt); }
+    else { if (cnt >= 1) type = 10000 + Math.min(999, cnt); }
     if (!type) return;
     fate.pending = { type: 'pray', at: now, bulk: type > 10 };
     fate.lastPrayAt = now;
@@ -4852,7 +5334,7 @@ main{touch-action:pan-y}
   }
 
   const fold = s => s.toLowerCase().normalize('NFD').replace(/\p{M}/gu,'').replaceAll('đ','d').trim();
-  const lists = [['pathKeep','configPath_affix'],['prayKeep','configStatue_attr'],['gemKeep','configArtifact_gemattr']];
+  const lists = [['pathKeep','configPath_affix'],['prayKeep','configStatue_attr']];
   const sources = new Map();
   const filter = id => {
     const query = fold($(id+'Query').value);
@@ -4897,6 +5379,96 @@ main{touch-action:pan-y}
     }
     updateFlyBuffNote();
     save();
+  });
+  // Mục tiêu phụ ma: chọn chỉ số chính + chỉ số phụ, kiếm lần lượt
+  let gemPickerSig = '';
+  function refreshGemPicker() {
+    const attrTable = window.configArtifact_gemattr;
+    if (!attrTable?.getDatas) return;
+    let rows = null;
+    try { rows = attrTable.getDatas() || []; } catch {}
+    if (!rows || !rows.length) return;
+    const mains = new Map(), subs = new Map();
+    for (const r of rows) {
+      if (!r || r.attr_id == null || r.group_id == null) continue;
+      const g = Number(r.group_id), id = Number(r.attr_id);
+      if (!id) continue;
+      if (g >= 1001 && g < 2000) { if (!mains.has(id)) mains.set(id, gemAttrName(id)); }
+      else if (g >= 2000) { if (!subs.has(id)) subs.set(id, gemAttrName(id)); }
+    }
+    const sig = JSON.stringify([[...mains.entries()].sort(), [...subs.entries()].sort()]);
+    const mainSel = $('gemMainSel'), subPick = $('gemSubPick');
+    if (!mainSel || !subPick) return;
+    if (sig === gemPickerSig && mainSel.options.length && subPick.children.length) return;
+    gemPickerSig = sig;
+    const prevMain = mainSel.value;
+    const fragM = document.createDocumentFragment();
+    for (const [id, name] of [...mains.entries()].sort((a, b) => a[1].localeCompare(b[1], 'vi'))) {
+      const o = document.createElement('option');
+      o.value = String(id); o.textContent = name;
+      fragM.append(o);
+    }
+    mainSel.replaceChildren(fragM);
+    if (prevMain && [...mainSel.options].some(o => o.value === prevMain)) mainSel.value = prevMain;
+    const prevChecked = new Set([...all('#gemSubPick input:checked')].map(x => x.value));
+    const fragS = document.createDocumentFragment();
+    for (const [id, name] of [...subs.entries()].sort((a, b) => a[1].localeCompare(b[1], 'vi'))) {
+      const label = document.createElement('label'), input = document.createElement('input');
+      input.type = 'checkbox'; input.value = String(id);
+      input.checked = prevChecked.has(String(id));
+      label.dataset.search = fold(name);
+      label.append(input, name);
+      fragS.append(label);
+    }
+    subPick.replaceChildren(fragS);
+  }
+  function refreshGemTargets() {
+    const box = $('gemTargetsBox');
+    if (!box) return;
+    const targets = Array.isArray(state.gemTargets) ? state.gemTargets : (state.gemTargets = []);
+    text($('gemKeepCount'), `${targets.filter(t => t.done).length}/${targets.length} xong`);
+    const fragment = document.createDocumentFragment();
+    targets.forEach((t, i) => {
+      const row = document.createElement('div');
+      row.className = 'gemTargetRow';
+      const label = document.createElement('span');
+      label.textContent = `${i + 1}. ${t.done ? '✓ ' : ''}${gemTargetLabel(t)}`;
+      const btn = document.createElement('button');
+      btn.type = 'button'; btn.dataset.gemDel = String(t.id); btn.textContent = 'Xóa';
+      row.append(label, btn);
+      fragment.append(row);
+    });
+    box.replaceChildren(fragment);
+    const pending = targets.filter(t => !t.done);
+    text($('gemTargetNote'), targets.length ? (pending.length ? `Đang kiếm: ${gemTargetLabel(pending[0])}` : 'Đã kiếm đủ phụ ma yêu cầu') : 'Chưa có mục tiêu phụ ma.');
+  }
+  on($('gemAddTarget'), 'click', () => {
+    const main = Number($('gemMainSel')?.value) || 0;
+    const subs = [...all('#gemSubPick input:checked')].map(x => Number(x.value)).filter(Boolean);
+    if (!main || !subs.length) { message('Chọn chỉ số chính và ít nhất 1 chỉ số phụ'); return; }
+    if (subs.length > 4) { message('Tối đa 4 chỉ số phụ'); return; }
+    const targets = Array.isArray(state.gemTargets) ? state.gemTargets : (state.gemTargets = []);
+    targets.push({ id: Date.now(), main, subs: [...new Set(subs)].slice(0, 4), done: false, kept: 0 });
+    gem.status = 'Đã thêm mục tiêu phụ ma';
+    gem.suitSig = null;
+    save();
+    refreshGemTargets();
+  });
+  on($('gemSubPick'), 'change', ({ target }) => {
+    if (!target || target.type !== 'checkbox') return;
+    if ([...all('#gemSubPick input:checked')].length > 4) {
+      target.checked = false;
+      message('Tối đa 4 chỉ số phụ');
+    }
+  });
+  on($('gemTargetsBox'), 'click', ({ target }) => {
+    const btn = target?.closest?.('[data-gem-del]');
+    if (!btn) return;
+    const id = Number(btn.dataset.gemDel);
+    state.gemTargets = (state.gemTargets || []).filter(t => Number(t.id) !== id);
+    gem.suitSig = null;
+    save();
+    refreshGemTargets();
   });
   let fateKeepSig = '';
   function refreshFateKeep() {
@@ -5018,6 +5590,8 @@ main{touch-action:pan-y}
       $(id).replaceChildren(fragment);
       filter(id);
     }
+    refreshGemPicker();
+    refreshGemTargets();
     refreshFateKeep();
     refreshFlyBuffs();
   }
