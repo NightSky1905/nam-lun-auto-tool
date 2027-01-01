@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nấm Lùn · Lite
 // @namespace    mush.redeem.lite
-// @version      2.18.0
+// @version      2.19.0
 // @description  Tự động hóa, tốc độ trận, chỉ số chiến đấu và đồ họa nhẹ cho Nấm Lùn.
 // @updateURL    https://raw.githubusercontent.com/NightSky1905/nam-lun-auto-tool/main/Nam-Lun-Lite.user.js
 // @downloadURL  https://raw.githubusercontent.com/NightSky1905/nam-lun-auto-tool/main/Nam-Lun-Lite.user.js
@@ -1675,7 +1675,16 @@ main{touch-action:pan-y}
         } catch {}
       });
       listen('spirit.spirit_del_s2c', msg => {
-        try { for (const id of (msg?.id_list || [])) delete spirit.spirits[id]; } catch {}
+        try {
+          const ids = Array.isArray(msg?.id_list) ? msg.id_list : (Array.isArray(msg?.ids) ? msg.ids : []);
+          let any = false;
+          for (const id of ids) { if (spirit.spirits[id]) { delete spirit.spirits[id]; any = true; } }
+          if (spirit.pending && spirit.pending.type === 'del') {
+            spirit.pending = null;
+            if (!any) spirit.delBlockedUntil = Date.now() + 30000;
+            spirit.cooldownUntil = Date.now() + 280;
+          }
+        } catch {}
       });
       listen('spirit.spirit_active_s2c', msg => {
         try {
@@ -4153,8 +4162,8 @@ main{touch-action:pan-y}
       if (count > bestCount) { best = { cfg, part }; bestCount = count; }
     }
     if (!best || !(bestCount > 0)) return false;
-    const room = Math.max(0, 950 - Object.keys(spirit.spirits).length);
-    const count = Math.min(bestCount, room, 999);
+    const room = Math.max(0, 900 - Object.keys(spirit.spirits).length);
+    const count = Math.min(bestCount, room, 30);
     if (!(count > 0)) return false;
     spirit.pending = { type: 'active', id: Number(best.cfg.spirit_id), at: now };
     spirit.cooldownUntil = now + 380;
@@ -4168,8 +4177,8 @@ main{touch-action:pan-y}
     if (!(have > 0)) return false;
     let cost = 1;
     try { cost = Number(window.configSpirit_draw?.getDataByKey?.(1)?.cost?.[1]) || 1; } catch {}
-    const room = Math.max(0, 950 - Object.keys(spirit.spirits).length);
-    const n = Math.min(999, Math.floor(have / Math.max(1, cost)), room);
+    const room = Math.max(0, 900 - Object.keys(spirit.spirits).length);
+    const n = Math.min(30, Math.floor(have / Math.max(1, cost)), room);
     if (!(n > 0)) return false;
     spirit.pending = { type: 'draw', at: now };
     spirit.cooldownUntil = now + 900;
@@ -4507,6 +4516,70 @@ main{touch-action:pan-y}
     return true;
   };
 
+  const spiritAutoSell = (now, targetSpirit, targetCfgId) => {
+    const count = Object.keys(spirit.spirits).length;
+    if (count < 850) return false;
+    if ((spirit.delBlockedUntil || 0) > now) return false;
+    const battle = spiritBattleIds();
+    const specifics = new Set();
+    const seen = new Set();
+    const visit = (cfgId) => {
+      if (!cfgId || seen.has(cfgId)) return;
+      seen.add(cfgId);
+      const craft = spiritCraftForTarget(cfgId);
+      if (!craft) return;
+      for (const entry of (craft.minor_craft_material || [])) {
+        if (!Array.isArray(entry) || Number(entry[0]) !== 1 || !Array.isArray(entry[1])) continue;
+        const sid = Number(entry[1][0]);
+        if (sid) { specifics.add(sid); visit(sid); }
+      }
+    };
+    if (targetCfgId) visit(Number(targetCfgId));
+    const list = Object.values(spirit.spirits).filter(Boolean).sort((a, b) => {
+      const ca = Number(spiritCfg(a.config_id)?.quality) || 0;
+      const cb = Number(spiritCfg(b.config_id)?.quality) || 0;
+      return ca - cb || (Number(a.level) || 1) - (Number(b.level) || 1) || a.id - b.id;
+    });
+    const keepOne = new Map();
+    for (const cfgId of specifics) {
+      const arr = list.filter(s => Number(s.config_id) === cfgId);
+      if (!arr.length) continue;
+      const pick = arr.find(s => Number(s.level) === 1) || arr[0];
+      keepOne.set(cfgId, pick.id);
+    }
+    const targetKeep = new Set();
+    if (targetCfgId) {
+      if (targetSpirit) targetKeep.add(targetSpirit.id);
+      for (const s of list) {
+        if (targetKeep.size >= 5) break;
+        if (Number(s.config_id) === Number(targetCfgId)) targetKeep.add(s.id);
+      }
+    }
+    const limit = Math.min(50, Math.max(0, count - 800));
+    const ids = [];
+    for (const s of list) {
+      if (ids.length >= limit) break;
+      if (!s || s.id == null) continue;
+      if (s.id === targetSpirit?.id) continue;
+      if (Number(s.is_lock) === 1 || battle.has(s.id)) continue;
+      if (s.id === keepOne.get(Number(s.config_id))) continue;
+      if (targetKeep.has(s.id)) continue;
+      ids.push(s.id);
+    }
+    if (!ids.length) return false;
+    spirit.pending = { type: 'del', at: now, ids };
+    spirit.cooldownUntil = now + 650;
+    spirit.status = `Bán ${ids.length} thủ hộ linh không cần thiết`;
+    try {
+      window.netManager.send('spirit.spirit_del_c2s', { id_list: ids });
+      return true;
+    } catch {
+      spirit.pending = null;
+      spirit.delBlockedUntil = now + 30000;
+      return false;
+    }
+  };
+
   const autoSpiritTick = () => {
     if ((!state.autoSpirit && !state.autoSpiritReshape) || !canSend()) return;
     const nm = window.netManager, now = Date.now();
@@ -4522,6 +4595,7 @@ main{touch-action:pan-y}
       }
       if (now - p.at > (p.type === 'reshape' ? 3200 : 3600)) {
         if (p.type === 'buy' && p.gid) spirit.goodsBlocked[p.gid] = now + 60000;
+        if (p.type === 'del') spirit.delBlockedUntil = now + 60000;
         spirit.pending = null;
         spirit.lastReq = 0;
         spirit.cooldownUntil = now + 550;
@@ -4547,6 +4621,8 @@ main{touch-action:pan-y}
         || Number(Object.values(spirit.tabs).map(t => Number(t?.spirit_id)).find(Boolean)) || 0;
       if (curId && spirit.spirits[curId]) targetSpirit = spirit.spirits[curId];
     }
+    const sellCfg = target || Number(targetSpirit?.config_id) || 0;
+    if (sellCfg && spiritAutoSell(now, targetSpirit, sellCfg)) return;
     if (!target && !targetSpirit) { spirit.status = 'Chọn thủ hộ linh mục tiêu'; spirit.cooldownUntil = now + 1000; return; }
     if (!targetSpirit) {
       if (!target || !state.autoSpirit) { spirit.status = 'Chưa có thủ hộ linh đã chọn'; spirit.cooldownUntil = now + 1000; return; }
