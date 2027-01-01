@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nấm Lùn · Lite
 // @namespace    mush.redeem.lite
-// @version      2.19.1
+// @version      2.20.0
 // @description  Tự động hóa, tốc độ trận, chỉ số chiến đấu và đồ họa nhẹ cho Nấm Lùn.
 // @updateURL    https://raw.githubusercontent.com/NightSky1905/nam-lun-auto-tool/main/Nam-Lun-Lite.user.js
 // @downloadURL  https://raw.githubusercontent.com/NightSky1905/nam-lun-auto-tool/main/Nam-Lun-Lite.user.js
@@ -4122,17 +4122,34 @@ main{touch-action:pan-y}
     const q = Number(spec.quality);
     if (q === 2) return rows.filter(c => Number(c?.craft_type) === 2 && Array.isArray(c.spirit_target_id) && Number(c.spirit_target_id[0]) === 2);
     if (q === 3) return rows.filter(c => Number(c?.craft_type) === 2 && Array.isArray(c.spirit_target_id) && Number(c.spirit_target_id[0]) === 3);
-    if (q >= 4 && q <= 6) return rows.filter(c => Number(c?.craft_type) === 1 && Array.isArray(c.spirit_target_id) && Number(c.spirit_target_id[0]) === q);
+    if (q >= 4 && q <= 6) return rows.filter(c => Number(c?.craft_type) === 1 && Array.isArray(c.spirit_target_id) && Number(spiritCfg(c.spirit_target_id[0])?.quality) === q);
     return [];
+  };
+  const spiritSpecificScore = (sid, ctx, depth = 0) => {
+    if (!sid || depth > 5) return 0;
+    if (Object.values(spirit.spirits).some(m => spiritEligible(m, ctx) && Number(m.config_id) === sid && Number(m.level) === 1)) return 8;
+    const part = spiritPartOf(sid);
+    if (part && getCount(part.gid) >= part.need) return 6;
+    const craft = spiritCraftForTarget(sid);
+    if (craft) {
+      let best = 0;
+      for (const entry of (craft.minor_craft_material || [])) {
+        if (!Array.isArray(entry) || Number(entry[0]) !== 1 || !Array.isArray(entry[1])) continue;
+        const sub = spiritSpecificScore(Number(entry[1][0]), ctx, depth + 1) - 1;
+        if (sub > best) best = sub;
+      }
+      if (best > 0) return best;
+    }
+    const cfg = spiritCfg(sid);
+    if (cfg && Number(cfg.quality) <= 3) return 1;
+    return 0;
   };
   const spiritRecipeScore = (craft, ctx) => {
     let score = 0;
     for (const entry of (craft?.minor_craft_material || [])) {
       if (!Array.isArray(entry) || Number(entry[0]) !== 1 || !Array.isArray(entry[1])) continue;
-      const sid = Number(entry[1][0]), lv = Number(entry[1][1]) || 1;
-      if (Object.values(spirit.spirits).some(m => spiritEligible(m, ctx) && Number(m.config_id) === sid && Number(m.level) === lv)) score += 5;
-      const part = spiritPartOf(sid);
-      if (part && getCount(part.gid) >= part.need) score += 3;
+      const sid = Number(entry[1][0]);
+      score += spiritSpecificScore(sid, ctx, 0);
     }
     try {
       const tgt = Number(craft?.spirit_target_id?.[0]) || 0;
@@ -4178,7 +4195,7 @@ main{touch-action:pan-y}
     let cost = 1;
     try { cost = Number(window.configSpirit_draw?.getDataByKey?.(1)?.cost?.[1]) || 1; } catch {}
     const room = Math.max(0, 900 - Object.keys(spirit.spirits).length);
-    const n = Math.min(30, Math.floor(have / Math.max(1, cost)), room);
+    const n = Math.min(100, Math.floor(have / Math.max(1, cost)), room);
     if (!(n > 0)) return false;
     spirit.pending = { type: 'draw', at: now };
     spirit.cooldownUntil = now + 900;
