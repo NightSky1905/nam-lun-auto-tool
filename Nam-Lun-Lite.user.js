@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nấm Lùn · Lite
 // @namespace    mush.redeem.lite
-// @version      2.23.0
+// @version      2.24.0
 // @description  Tự động hóa, tốc độ trận, chỉ số chiến đấu và đồ họa nhẹ cho Nấm Lùn.
 // @updateURL    https://raw.githubusercontent.com/NightSky1905/nam-lun-auto-tool/main/Nam-Lun-Lite.user.js
 // @downloadURL  https://raw.githubusercontent.com/NightSky1905/nam-lun-auto-tool/main/Nam-Lun-Lite.user.js
@@ -117,7 +117,7 @@
   const save = () => { clearTimeout(saveId); saveId = setTimeout(flush, 180); };
   const toggle = ([key,label]) => `<label class="switch"><span>${label}</span><input id="${key}" type="checkbox" role="switch"></label>`;
   const row = (key, label, options) => `<label class="row">${label}<select id="${key}">${options.map(([v,l])=>`<option value="${v}">${l}</option>`).join('')}</select></label>`;
-  const tabs = [['auto','Tự động'],['buff','Giữ buff'],['fate','Võ Hồn'],['video','Đồ họa']];
+  const tabs = [['auto','Tự động'],['buff','Giữ buff'],['fate','Võ Hồn'],['lookup','Tra cứu'],['video','Đồ họa']];
   const icon = d => `<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="${d}"/></svg>`;
   shadow.innerHTML = `<style>:host{all:initial;--surface:#192321;--deep:#121b19;--rule:#35443f;--ink:#f2f4ec;--quiet:#b3c4bc;--accent:#a5e3bb;--warm:#ffbd90;font:14px/1.42 "Segoe UI",system-ui,sans-serif;color:var(--ink);color-scheme:dark}
 *,*::before,*::after{box-sizing:border-box}
@@ -192,6 +192,28 @@ main{touch-action:pan-y}
 .battleChoices button{flex:1;font-size:13px;padding:7px 4px}
 #speedNote,#keepNote{font-size:12px;margin:6px 0}
 @media(max-width:355px){.battleRow{column-gap:8px}.battleRow b{font-size:12px}.battleRow span:last-child{flex:1;overflow-wrap:anywhere}.battleChoices button{font-size:12px}}
+#lookupName{max-width:64%}
+#lookupResult{margin-top:8px;font-size:13px;user-select:text}
+#lookupResult:empty{display:none}
+#lookupResult h3{font-size:12px;letter-spacing:.45px;text-transform:uppercase;color:var(--warm);margin:14px 0 5px;border-bottom:1px solid var(--rule);padding-bottom:3px}
+#lookupResult h3 small{font-weight:400;color:var(--quiet);letter-spacing:0;text-transform:none;margin-left:4px}
+.lkRow{display:flex;justify-content:space-between;gap:10px;padding:3px 0;border-bottom:1px dashed #2c3a36}
+.lkRow span{color:var(--quiet);flex:none}
+.lkRow b{font-weight:600;text-align:right;overflow-wrap:anywhere}
+.lkItem,.lkSrc{border:1px solid var(--rule);border-radius:7px;padding:5px 8px;margin:5px 0;background:var(--deep)}
+.lkItemHead{display:flex;justify-content:space-between;gap:8px;align-items:baseline;flex-wrap:wrap}
+.lkItemHead b{color:var(--accent);font-weight:600}
+.lkItemHead span{font-size:12px;color:var(--quiet);font-variant-numeric:tabular-nums}
+.lkSrc b{color:var(--warm);font-weight:600}
+.lkSrc small{color:var(--quiet);font-weight:400;margin-left:5px;font-size:11px}
+.lkAttrs{display:flex;flex-wrap:wrap;gap:3px 6px;margin-top:4px}
+.lkAttrs span{font-size:12px;background:#1d2b27;border:1px solid #2f3f3a;border-radius:5px;padding:1px 5px;color:var(--ink)}
+.lkNote{color:var(--quiet);font-size:12px;margin:4px 0}
+#lookupResult .lkCand{display:block;width:100%;text-align:left;margin:4px 0;font-weight:500;font-size:13px}
+details.lkMore{margin:6px 0;border:1px solid var(--rule);border-radius:7px;padding:5px 8px;background:var(--deep)}
+details.lkMore summary{cursor:pointer;color:var(--accent);font-weight:600}
+details.lkMore[open] summary{margin-bottom:5px}
+.lkPre{white-space:pre-wrap;font:11px/1.5 Consolas,monospace;max-height:220px;overflow:auto;margin:0;color:var(--quiet);user-select:text}
 </style>
     <div id="stage" hidden></div>
     <aside aria-label="Nấm Lùn Lite">
@@ -291,6 +313,14 @@ main{touch-action:pan-y}
             <p id="codeHint"></p>
             <div class="actions"><button class="primary" id="start">Gửi mã · F8</button><button id="copy">Sao chép</button><button id="clear">Xóa</button></div>
             <p id="progress" role="status"></p>
+          </section>
+          <section id="lookup" hidden>
+            <h2>Tra cứu người chơi <span>BXH &amp; hồ sơ ẩn</span></h2>
+            <p>Nhập tên nhân vật (hoặc UID). Script tìm trong tìm kiếm bạn bè trước, nếu không có thì quét BXH, rồi gửi yêu cầu hồ sơ để lấy trang bị, thần khí, thú cưỡi, đeo lưng, thú cưng và nguồn buff ẩn. Quét BXH có thể mất vài chục giây — bấm nút để hủy.</p>
+            <label class="row">Tên / UID<input type="search" id="lookupName" placeholder="VD: NấmCon hoặc 10234567" maxlength="40" autocomplete="off"></label>
+            <div class="battleChoices"><button id="lookupBtn" class="primary" type="button">Tìm &amp; lấy dữ liệu</button><button id="lookupCopy" type="button">Sao chép</button></div>
+            <p id="lookupNote" role="status"></p>
+            <div id="lookupResult"></div>
           </section>
           <section id="video" hidden>
             <h2>Chất lượng hiển thị</h2>
@@ -637,6 +667,10 @@ main{touch-action:pan-y}
   let onEquipInfoS2C = null;
   let onEquipChangeS2C = null;
   let onEquipTabInfoS2C = null;
+  let onFriendSearchS2C = null;
+  let onRankDataS2C = null;
+  let onRoleOthersS2C = null;
+  let onRoleSpCmpS2C = null;
   // resources from role messages (gtid 1 = vàng, 2 = kim cương, 101.. = hạt giống...) + draw pool state
   const resCounts = {};
   let ownRoleId = 0;
@@ -1909,6 +1943,10 @@ main{touch-action:pan-y}
           rebuildGemEquipped();
         } catch {}
       });
+      onFriendSearchS2C = msg => { if (!lookup.active || lookup.stage !== 'search') return; try { lookupHandleSearch(msg); } catch (e) { report('Tra cứu', e); } };
+      onRankDataS2C = msg => { try { lookupHandleRank(msg); } catch (e) { report('Tra cứu', e); } };
+      onRoleOthersS2C = msg => { try { lookupHandleOther(msg); } catch (e) { report('Tra cứu', e); } };
+      onRoleSpCmpS2C = msg => { try { lookupHandleCmp(msg); } catch (e) { report('Tra cứu', e); } };
       listen('relic.relic_info_s2c', onRelicInfoS2C);
       listen('relic.relic_level_up_s2c', onRelicLevelS2C);
       listen('relic.relic_equip_s2c', onRelicEquipS2C);
@@ -1941,6 +1979,10 @@ main{touch-action:pan-y}
       listen('equip.equip_info_s2c', onEquipInfoS2C);
       listen('equip.equip_change_s2c', onEquipChangeS2C);
       listen('equip.equip_tab_info_s2c', onEquipTabInfoS2C);
+      listen('friend.friend_search_s2c', onFriendSearchS2C);
+      listen('rank.rank_data_list_s2c', onRankDataS2C);
+      listen('role.role_others_s2c', onRoleOthersS2C);
+      listen('role.role_sp_cmp_s2c', onRoleSpCmpS2C);
     } catch (err) {
       unbindNet();
       report('Kết nối', err);
@@ -6067,8 +6109,626 @@ main{touch-action:pan-y}
   }
   const caches = [bag,resCounts,drawBlocked,coll,mine,sci,farm,dung,tower,relic,furn,path,pray,fate,equip,player,levels,rewards,guard,wing,fly,park,gem,spirit];
   const clean = JSON.stringify(caches);
+
+  // ============================================================
+  // TRA CỨU NGƯỜI CHƠI: tìm bạn bè + quét BXH + hồ sơ + nguồn buff
+  // ============================================================
+  const lookup = {
+    active: false, token: 0, stage: '', note: '', copyText: '',
+    query: '', folded: '', numericId: '',
+    target: null, profile: null, cmp: null, candidates: [],
+    rank: { types: [], index: 0, page: 1, cap: 20, maxPage: 0, scanned: 0, reqType: 0, reqPage: 0, sentAt: 0 }
+  };
+  const lkAttrSourceNames = {1:'Thuộc tính ban đầu',2:'Trang Bị',3:'Nghề',4:'Đồng Hành',5:'Kỹ năng',6:'Công nghệ',7:'Di vật',8:'Thư viện',9:'Thú cưỡi',10:'Trang Viên',11:'Tượng',13:'Thần khí',14:'Võ Hồn',15:'Thức Tỉnh Ấn Ký',16:'Thời trang',17:'Nâng Bậc Mạo Hiểm',18:'Chỗ Đỗ Xe',19:'Thẻ Đặc Quyền',20:'Phụ ma thần khí',21:'Đeo Lưng',22:'Nhẫn',23:'Mùa Giải Hàng Hải',24:'Thú Cưng Bay',25:'Tướng Tinh',26:'Thần Thụ Chúc Phúc',27:'Con Đường Thông Thần',28:'Thủ Hộ Linh',29:'Lò Ma Pháp',30:'Huy Hiệu',31:'Tháp Vòm Sao',32:'Bí Bảo'};
+  const lkRankTypes = [1002, 1001, 1003, 1004, 1036, 1037];
+  const lkRankFallback = {1001:'Cấp độ',1002:'Lực chiến',1003:'Ải',1004:'Đấu Trường',1036:'Ải liên server',1037:'Đấu Trường Thế Giới'};
+  const lkEsc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const lkNum = n => { let x; try { x = Number(typeof n?.toNumber === 'function' ? n.toNumber() : n); } catch { x = NaN; } return Number.isFinite(x) ? x.toLocaleString('vi-VN') : String(n ?? ''); };
+  const lkId = x => {
+    if (x == null) return '';
+    if (typeof x === 'object') {
+      if (typeof x.toString === 'function') { const s = String(x); if (/^-?\d+$/.test(s)) return s; }
+      if ('low' in x && 'high' in x) { try { return String((BigInt(x.high >>> 0) << 32n) + BigInt(x.low >>> 0)); } catch {} }
+    }
+    return String(x);
+  };
+  const lkCfg = (name, key) => { try { return window[name]?.getDataByKey?.(key) ?? null; } catch { return null; } };
+  const lkCfg2 = (name, k1, v1, k2, v2) => { try { return window[name]?.getDataByKeys?.(k1, v1, k2, v2) ?? null; } catch { return null; } };
+  const lkLang = id => {
+    if (!id) return '';
+    for (const name of ['configLanguage','configLanguage_vn','configLanguage_ui_vn','configLanguage_ui']) {
+      try { const t = window[name]?.getDataByKey?.(Number(id))?.text; if (t) return String(t); } catch {}
+    }
+    return '';
+  };
+  const lkKvMap = list => { const o = {}; if (Array.isArray(list)) for (const e of list) if (e) o[Number(e.k)] = e.v; return o; };
+  const lkKvGet = (list, key) => { if (Array.isArray(list)) for (const e of list) if (e && Number(e.k) === key) return e.v; return 0; };
+  const lkAttrRow = id => { try { return window.configAttribute?.getDataByKey?.(Number(id)) || null; } catch { return null; } };
+  const lkAttrName = id => lkAttrRow(id)?.name || ('#' + id);
+  const lkAttrVal = (id, v) => {
+    const row = lkAttrRow(id), n = Number(v), st = row ? Number(row.show_type) : 1;
+    if (st === 2) return lkNum(n / 100) + '%';
+    if (st === 3) return lkNum(Math.floor(n / 100) / 100);
+    return lkNum(n);
+  };
+  const lkAttrPairs = list => (Array.isArray(list) ? list : []).filter(e => e).map(e => `${lkAttrName(e.k)}: ${lkAttrVal(e.k, e.v)}`);
+  const lkSourceName = type => {
+    try { const n = window.configAttr_source?.getDataByKey?.(Number(type))?.name; if (n) return String(n); } catch {}
+    return lkAttrSourceNames[Number(type)] || ('Nguồn #' + type);
+  };
+  const lkRankName = type => {
+    try { const n = window.configRanktype?.getDataByKey?.(Number(type))?.name; if (n) return String(n); } catch {}
+    return lkRankFallback[type] || ('BXH #' + type);
+  };
+  const lkQuality = q => { const c = lkCfg('configColor', Number(q)); return c?.name ? String(c.name) : ''; };
+
+  function lkSetNote(msg) {
+    lookup.note = String(msg ?? '');
+    const el = $('lookupNote');
+    if (el) text(el, lookup.note);
+  }
+  function lkSetBusy(busy) {
+    const btn = $('lookupBtn');
+    if (!btn) return;
+    const label = busy ? 'Hủy tra cứu' : 'Tìm & lấy dữ liệu';
+    if (btn.textContent !== label) btn.textContent = label;
+  }
+  function lkClearTimers() {
+    for (const id of lookup.timers || []) clearTimeout(id);
+    if (lookup.timers) lookup.timers.clear();
+  }
+  lookup.timers = new Set();
+  function lkLater(ms, fn) {
+    const token = lookup.token;
+    const id = setTimeout(() => {
+      lookup.timers.delete(id);
+      if (disposed || token !== lookup.token || !lookup.active) return;
+      try { fn(); } catch (e) { report('Tra cứu', e); lkFail('Lỗi khi xử lý kết quả tra cứu.'); }
+    }, ms);
+    lookup.timers.add(id);
+    return id;
+  }
+  function lkAlive(token) { return !disposed && lookup.active && token === lookup.token; }
+  function lkSend(name, payload) {
+    try {
+      if (!canSend()) return false;
+      window.netManager.send(name, payload);
+      return true;
+    } catch (e) { report('Tra cứu', e); return false; }
+  }
+  function lookupAbort(msg) {
+    lookup.token++;
+    lookup.active = false;
+    lookup.stage = '';
+    lkClearTimers();
+    lkSetBusy(false);
+    if (typeof msg === 'string' && msg) {
+      lookup.target = lookup.profile = lookup.cmp = null;
+      lookup.candidates = [];
+      lookup.copyText = '';
+      const box = $('lookupResult');
+      if (box) box.innerHTML = '';
+      lkSetNote(msg);
+    }
+  }
+
+  function lkStart() {
+    if (disposed) return;
+    const input = $('lookupName');
+    const q = String(input?.value ?? '').trim();
+    if (!q) { lkSetNote('Nhập tên nhân vật hoặc UID trước.'); input?.focus(); return; }
+    if (!online || !canSend()) { lkSetNote('Chưa kết nối game. Vào game rồi thử lại.'); return; }
+    lookupAbort();
+    lookup.token++;
+    const token = lookup.token;
+    lookup.active = true;
+    lookup.stage = '';
+    lookup.query = q;
+    lookup.folded = fold(q);
+    lookup.numericId = /^\d{5,20}$/.test(q) ? q : '';
+    lookup.target = lookup.profile = lookup.cmp = null;
+    lookup.candidates = [];
+    lookup.copyText = '';
+    lookup.note = '';
+    Object.assign(lookup.rank, { types: [], index: 0, page: 1, cap: 20, maxPage: 0, scanned: 0, reqType: 0, reqPage: 0, sentAt: 0 });
+    const box = $('lookupResult');
+    if (box) box.innerHTML = '';
+    lkSetBusy(true);
+    message('Đang tra cứu ' + q);
+    if (lookup.numericId) {
+      lkFetchProfile(token, { id: lookup.numericId, name: '', via: 'UID' });
+      return;
+    }
+    lookup.stage = 'search';
+    lkSetNote(`Đang tìm "${q}" trong tìm kiếm bạn bè…`);
+    if (!lkSend('friend.friend_search_c2s', { content: q })) { lkFail('Không gửi được yêu cầu tìm kiếm.'); return; }
+    lkLater(4500, () => {
+      if (lookup.stage !== 'search') return;
+      lookup.stage = '';
+      lkStartRank(token);
+    });
+  }
+
+  function lookupHandleSearch(msg) {
+    if (!lookup.active || lookup.stage !== 'search') return;
+    const token = lookup.token;
+    const list = Array.isArray(msg?.role_list) ? msg.role_list : [];
+    if (!list.length) { lookup.stage = ''; lkStartRank(token); return; }
+    let exact = null;
+    for (const r of list) {
+      if (r && r.name && fold(String(r.name)) === lookup.folded) { exact = r; break; }
+    }
+    if (exact) {
+      lkFetchProfile(token, { id: exact.role_id, name: String(exact.name ?? ''), lv: exact.lv, score: exact.cur_power, via: 'Tìm bạn bè', fromFriend: true });
+      return;
+    }
+    const cands = [];
+    for (const r of list) {
+      if (!r || !r.name) continue;
+      if (cands.length >= 12) break;
+      cands.push({ id: r.role_id, name: String(r.name), lv: r.lv, score: r.cur_power, via: 'Tìm bạn bè', fromFriend: true });
+    }
+    if (!cands.length) { lookup.stage = ''; lkStartRank(token); return; }
+    lookup.stage = '';
+    lookup.candidates = cands;
+    lkFinish('Tìm bạn bè trả về vài kết quả gần giống — chọn ứng viên bên dưới.');
+  }
+
+  function lkStartRank(token) {
+    if (!lkAlive(token)) return;
+    lkClearTimers();
+    Object.assign(lookup.rank, { types: lkRankTypes.slice(), index: 0, page: 1, cap: 20, maxPage: 0, scanned: 0, reqType: 0, reqPage: 0, sentAt: 0 });
+    lookup.stage = 'rank';
+    lkSendRankPage(token);
+  }
+  function lkSendRankPage(token) {
+    if (!lkAlive(token) || lookup.stage !== 'rank') return;
+    const r = lookup.rank;
+    const type = r.types[r.index];
+    if (!type) { lkRankDone(token); return; }
+    const page = r.page;
+    r.reqType = type;
+    r.reqPage = page;
+    r.sentAt = Date.now();
+    const typeName = lkRankName(type);
+    lkSetNote(`Đang quét BXH ${typeName} · trang ${page}${r.maxPage ? '/' + r.maxPage : ''} · đã xem ${r.scanned} người${lookup.candidates.length ? ' · ' + lookup.candidates.length + ' gần giống' : ''}`);
+    if (!lkSend('rank.rank_data_list_c2s', { request: [{ type, server: 1, page }] })) { lkFail('Không gửi được yêu cầu BXH.'); return; }
+    lkLater(4800, () => {
+      if (lookup.stage !== 'rank' || lookup.token !== token) return;
+      if (lookup.rank.reqType === type && lookup.rank.reqPage === page && lookup.rank.sentAt > 0) {
+        lookup.rank.sentAt = 0;
+        lkNextRankType(token);
+      }
+    });
+  }
+  function lkNextRankType(token) {
+    if (!lkAlive(token) || lookup.stage !== 'rank') return;
+    const r = lookup.rank;
+    if (lookup.candidates.length) {
+      lookup.candidates = lookup.candidates.slice(0, 12);
+      lookup.stage = '';
+      lkFinish(`Đã thấy ${lookup.candidates.length} người gần giống trên BXH (đã xem ${r.scanned} người). Chọn ứng viên bên dưới hoặc nhập đúng tên hơn.`);
+      return;
+    }
+    r.index++;
+    r.page = 1;
+    r.maxPage = 0;
+    r.reqType = 0;
+    r.reqPage = 0;
+    r.sentAt = 0;
+    if (r.index >= r.types.length) { lkRankDone(token); return; }
+    lkLater(200, () => lkSendRankPage(token));
+  }
+  function lkRankDone(token) {
+    if (!lkAlive(token)) return;
+    lookup.stage = '';
+    const scanned = lookup.rank.scanned;
+    if (lookup.candidates.length) {
+      lookup.candidates = lookup.candidates.slice(0, 12);
+      lkFinish(`Không thấy trùng khớp chính xác trên BXH (đã xem ${scanned} người). Chọn ứng viên gần giống bên dưới hoặc nhập đúng tên hơn.`);
+    } else {
+      lkFinish(`Không tìm thấy "${lookup.query}" trong tìm bạn bè/BXH (đã xem ${scanned} người). Người chơi có thể ngoài top ${lookup.rank.cap} trang mỗi bảng hoặc khác máy chủ.`);
+    }
+  }
+  function lookupHandleRank(msg) {
+    if (!lookup.active || lookup.stage !== 'rank') return;
+    const token = lookup.token, r = lookup.rank;
+    const list = Array.isArray(msg?.rank_data_list) ? msg.rank_data_list : [];
+    for (const data of list) {
+      if (!data) continue;
+      if (Number(data.type) !== r.reqType || Number(data.page) !== r.reqPage) continue;
+      r.sentAt = 0;
+      const maxPage = Math.max(1, Number(data.max_page) || 1);
+      r.maxPage = Math.min(maxPage, r.cap);
+      const entries = Array.isArray(data.rank_info) ? data.rank_info : [];
+      r.scanned += entries.length;
+      const typeName = lkRankName(r.reqType);
+      let exact = null;
+      for (const e of entries) {
+        if (!e) continue;
+        const name = String(e.name ?? ''), f = fold(name);
+        if (lookup.numericId) {
+          if (lkId(e.belong_id) === lookup.numericId) { exact = e; break; }
+          continue;
+        }
+        if (f === lookup.folded) { exact = e; break; }
+        if (f && (f.includes(lookup.folded) || lookup.folded.includes(f))) {
+          if (lookup.candidates.length < 12 && !lookup.candidates.some(c => lkId(c.id) === lkId(e.belong_id))) {
+            lookup.candidates.push({ id: e.belong_id, name, rank: e.rank, score: e.score, rankType: r.reqType, rankTypeName: typeName, guildName: e.guild_name, servId: e.serv_id, figure: e.figure, head: e.head, via: 'BXH ' + typeName, fromRank: true });
+          }
+        }
+      }
+      if (exact) {
+        lookup.candidates = [];
+        lkFetchProfile(token, { id: exact.belong_id, name: String(exact.name ?? ''), rank: exact.rank, score: exact.score, rankType: r.reqType, rankTypeName: typeName, guildName: exact.guild_name, servId: exact.serv_id, figure: exact.figure, head: exact.head, via: 'BXH ' + typeName, fromRank: true });
+        return;
+      }
+      if (r.page < r.maxPage) {
+        r.page++;
+        lkLater(280, () => lkSendRankPage(token));
+      } else {
+        lkNextRankType(token);
+      }
+      return;
+    }
+  }
+
+  function lkFetchProfile(token, target) {
+    if (!lkAlive(token)) return;
+    lkClearTimers();
+    lookup.stage = 'other';
+    lookup.profile = null;
+    lookup.cmp = null;
+    lookup.target = target;
+    lkSetNote(`Đang tải hồ sơ ${target.name || ('UID ' + lkId(target.id))}…`);
+    lkRender();
+    if (!lkSend('role.role_others_c2s', { role_id: [target.id], source: 0 })) { lkFail('Không gửi được yêu cầu hồ sơ.'); return; }
+    lkLater(6500, () => {
+      if (lookup.stage !== 'other') return;
+      lookup.stage = '';
+      if (target.fromRank) lkFinish('Không nhận được hồ sơ đầy đủ (server không trả lời); đang hiển thị dữ liệu lấy từ BXH.');
+      else lkFail(`Không nhận được hồ sơ cho ${target.name || ('UID ' + lkId(target.id))}.`);
+    });
+  }
+  function lookupHandleOther(msg) {
+    if (!lookup.active || lookup.stage !== 'other') return;
+    const list = Array.isArray(msg?.other_role_info) ? msg.other_role_info : [];
+    if (!list.length) return;
+    const tid = lkId(lookup.target?.id);
+    let entry = list.find(e => lkId(e?.role_id) === tid);
+    if (!entry && list.length === 1 && lookup.target?.via === 'UID') entry = list[0];
+    if (!entry) return;
+    lookup.profile = entry;
+    lkClearTimers();
+    lookup.stage = 'cmp';
+    lkRender();
+    lkSetNote('Đã có hồ sơ — đang tải nguồn buff…');
+    if (!lkSend('role.role_sp_cmp_c2s', { target_id: lookup.target.id, source: 0 })) { lkFinish('Đã có hồ sơ nhưng không gửi được yêu cầu nguồn buff.'); return; }
+    lkLater(6500, () => {
+      if (lookup.stage !== 'cmp') return;
+      lkFinish('Đã có hồ sơ nhưng không nhận được bảng nguồn buff (server không trả lời role_sp_cmp).');
+    });
+  }
+  function lookupHandleCmp(msg) {
+    if (!lookup.active || lookup.stage !== 'cmp') return;
+    lookup.cmp = msg || {};
+    lkFinish('Xong — đã lấy hồ sơ và nguồn buff.');
+  }
+  function lkChooseCandidate(c) {
+    if (!c || disposed) return;
+    if (!online || !canSend()) { lkSetNote('Chưa kết nối game.'); return; }
+    lookupAbort();
+    lkClearTimers();
+    lookup.token++;
+    const token = lookup.token;
+    lookup.active = true;
+    lookup.stage = 'other';
+    lookup.candidates = [];
+    lookup.copyText = '';
+    lookup.profile = lookup.cmp = null;
+    lookup.target = { ...c, fromRank: !!(c.fromRank || c.rank != null) };
+    const box = $('lookupResult');
+    if (box) box.innerHTML = '';
+    lkSetBusy(true);
+    lkFetchProfile(token, lookup.target);
+  }
+  function lkFinish(msg) {
+    lkClearTimers();
+    lookup.active = false;
+    lookup.stage = '';
+    lookup.token++;
+    lkSetBusy(false);
+    lkRender();
+    lkSetNote(msg || '');
+    message('Đã tra cứu xong');
+  }
+  function lkFail(msg) {
+    lkClearTimers();
+    lookup.active = false;
+    lookup.stage = '';
+    lookup.token++;
+    lkSetBusy(false);
+    lkRender();
+    lkSetNote(msg || 'Tra cứu thất bại.');
+    message('Tra cứu thất bại');
+  }
+
+  function lkInfoMap(p) {
+    const map = {};
+    const info = p?.info_list;
+    if (info) {
+      if (Array.isArray(info.kv)) for (const e of info.kv) if (e) map[Number(e.k)] = e.v;
+      if (Array.isArray(info.ks)) for (const e of info.ks) if (e) map[Number(e.k)] = e.s;
+    }
+    return map;
+  }
+  function lkBasicRows(t, p) {
+    const info = lkInfoMap(p), ext = lkKvMap(p?.ext), fig = p?.figure || t?.figure || {};
+    const rows = [];
+    const add = (l, v) => { if (v !== '' && v != null) rows.push([l, String(v)]); };
+    const name = String(info[1004] ?? t?.name ?? '').trim();
+    add('Tên', name || '(chưa rõ)');
+    const uid = lkId(t?.id || info[1003]);
+    if (uid) add('UID', uid);
+    const server = Number(ext[6]) || Number(info[1006]) || Number(t?.servId) || 0;
+    if (server) add('Máy chủ', 'S' + server);
+    if (info[1001] != null) add('Cấp', 'Lv.' + info[1001]);
+    else if (t?.lv != null) add('Cấp', 'Lv.' + t.lv);
+    if (info[1007] != null) add('Lực chiến', lkNum(info[1007]));
+    else if (t?.fromFriend && t?.score != null) add('Lực chiến', lkNum(t.score));
+    if (Number(info[1005]) > 0) add('VIP', info[1005]);
+    if (info[1008] != null) { const j = lkCfg('configJobs', Number(info[1008])); add('Nghề', j?.name || ('#' + info[1008])); }
+    if (info[1012] != null) add('Giới tính', Number(info[1012]) === 2 ? 'Nữ' : Number(info[1012]) === 1 ? 'Nam' : info[1012]);
+    if (info[1018]) {
+      let g = String(info[1018]);
+      if (info[1025]) g += ` · cấp ${info[1025]}`;
+      if (info[1026]) g += ` · ${info[1026]} thành viên`;
+      add('Gia tộc', g);
+    }
+    if (info[1024]) add('Bạn đời', info[1024]);
+    if (info[1021]) { const mb = lkCfg('configMbti', Number(info[1021])); add('MBTI', mb?.type || info[1021]); }
+    const titleId = Number(fig.current_title) || 0;
+    if (titleId > 0) {
+      const tt = lkCfg('configTitle', titleId);
+      add('Danh hiệu', (tt && (lkLang(tt.language_ui_id) || lkLang(tt.id))) || ('Danh hiệu #' + titleId));
+    }
+    if (Number(ext[17]) > 0) add('Độ thân mật', lkNum(ext[17]));
+    if (Number(ext[18]) > 0) {
+      const ag = lkCfg('configAngel', Number(ext[18]));
+      add('Hộ vệ thiên sứ', `${ag?.name || ('#' + ext[18])}${Number(ext[19]) > 0 ? ' · ' + ext[19] + ' sao' : ''}`);
+    }
+    if (t?.rank != null) add('BXH', `#${t.rank}${t.rankTypeName ? ' · ' + t.rankTypeName : ''}${t.score != null ? ' · ' + lkNum(t.score) : ''}`);
+    return rows;
+  }
+  function lkFigureRows(t, p) {
+    const fig = (p?.figure && Object.keys(p.figure).length ? p.figure : null) || t?.figure || {};
+    const eq = Array.isArray(fig.equip_list) ? fig.equip_list : [];
+    const rows = [];
+    const add = (l, v) => { if (v !== '' && v != null) rows.push([l, String(v)]); };
+    const jobId = Number(fig.job_figure) || 0;
+    if (jobId > 0) { const j = lkCfg('configJobs', jobId); add('Nghề (model)', j?.name || ('#' + jobId)); }
+    const skinId = Number(lkKvGet(Array.isArray(fig.skin_list) ? fig.skin_list : [], 2)) || 0;
+    if (skinId > 0) { const sk = lkCfg('configSkin', skinId); add('Trang phục', sk?.name || ('Skin #' + skinId)); }
+    const mountId = Number(fig.mount_figure) || 0;
+    if (mountId > 0) { const m = lkCfg('configMount', mountId); add('Thú cưỡi', m?.name || ('#' + mountId)); }
+    const artId = Number(fig.artifact_figure) || 0;
+    if (artId > 0) {
+      let a = lkCfg('configArtifact', artId);
+      if (!a) { try { a = (window.configArtifact?.getDatas?.() || []).find(x => Array.isArray(x?.fashion) && x.fashion.includes(artId)); } catch {} }
+      add('Thần khí', a?.name || ('#' + artId));
+    }
+    const fateId = Number(lkKvGet(eq, 4)) || 0;
+    if (fateId > 0) { const f = lkCfg('configFate', fateId); add('Võ Hồn', f?.name || ('#' + fateId)); }
+    const wingId = Number(lkKvGet(eq, 5)) || 0;
+    if (wingId > 0) { const w = lkCfg('configBack_decoration', wingId); add('Đeo lưng', w?.name || ('#' + wingId)); }
+    const relicId = Number(lkKvGet(eq, 6)) || 0;
+    if (relicId > 0) { const r = lkCfg2('configRelic', 'id', relicId, 'level', 1); add('Di vật', r?.name || ('#' + relicId)); }
+    const ringId = Number(lkKvGet(eq, 7)) || 0;
+    if (ringId > 0) {
+      const r = lkCfg('configRing', ringId);
+      const q = r ? lkQuality(r.quality) : '';
+      add('Nhẫn', `${r?.name || ('#' + ringId)}${q ? ' (' + q + ')' : ''}`);
+    }
+    const hair = Number(fig.hair_figure) || 0;
+    const weapon = Number(lkKvGet(eq, 1)) || 0, orn = Number(lkKvGet(eq, 2)) || 0, face = Number(lkKvGet(eq, 3)) || 0;
+    const extra = [];
+    if (hair > 0) extra.push('Màu #' + hair);
+    if (weapon > 0) extra.push('Vũ khí #' + weapon);
+    if (orn > 0) extra.push('Phụ kiện #' + orn);
+    if (face > 0) extra.push('Khuôn mặt #' + face);
+    if (extra.length) add('Ngoại hình', extra.join(' · '));
+    if (p?.lover_figure) add('Bạn đời (model)', 'Có');
+    return rows;
+  }
+  function lkExtraRows(t, p) {
+    const rows = [];
+    if (!p) return rows;
+    const add = (l, v) => { if (v !== '' && v != null) rows.push([l, String(v)]); };
+    const fly = lkKvMap(p.fly_pet);
+    const flyId = Number(fly[2]) || 0;
+    if (flyId > 0) {
+      const f = lkCfg('configFly', flyId);
+      const q = lkQuality(Number(fly[3]) || Number(f?.quality) || 0);
+      add('Thú cưng bay', `${f?.name || ('#' + flyId)}${q ? ' (' + q + ')' : ''}`);
+    }
+    if (Array.isArray(p.pet_list) && p.pet_list.length) {
+      const pets = p.pet_list.filter(x => x && Number(x.pet_id) > 0).map(x => {
+        const c = lkCfg('configPet', Number(x.pet_id));
+        return `${c?.name || ('#' + x.pet_id)} Lv.${x.pet_lev ?? '?'}`;
+      });
+      if (pets.length) add('Thú cưng', pets.join(' · '));
+    }
+    if (Array.isArray(p.badge_level) && p.badge_level.length) {
+      const badges = p.badge_level.filter(x => x && Number(x.type) > 0).map(x => {
+        const c = lkCfg2('configBadge', 'badge_id', Number(x.type), 'level', Number(x.level));
+        return `${c?.name || c?.all_name || ('Huy hiệu #' + x.type)}${c ? '' : ' (cấp ' + (x.level ?? '?') + ')'}`;
+      });
+      if (badges.length) add('Huy hiệu', badges.join(' · '));
+    }
+    return rows;
+  }
+  function lkEquipRows(p) {
+    const list = Array.isArray(p?.other_equip_list) ? p.other_equip_list.slice() : [];
+    list.sort((a, b) => (Number(a?.location) || 0) - (Number(b?.location) || 0) || (Number(a?.tab) || 0) - (Number(b?.tab) || 0));
+    return list.map(e => {
+      const cfg = lkCfg('configEquipment', Number(e.config_id));
+      const name = cfg?.name || ('Trang bị #' + e.config_id);
+      let meta = `Ô ${e.location ?? '?'} · Lv.${e.equip_lv ?? '?'}`;
+      if (Number(e.refine_lv) > 0) meta += ` · CH +${e.refine_lv}`;
+      if (Number(e.power) > 0) meta += ` · ${lkNum(e.power)} LC`;
+      return { name, meta, base: lkAttrPairs(e.base_attr), rand: lkAttrPairs(e.rand_attr) };
+    });
+  }
+  function lkBuffData(cmp, p) {
+    const sources = [], objs = [], totals = [];
+    const sys = Array.isArray(cmp?.target_system_sp) ? cmp.target_system_sp : [];
+    for (const s of sys) {
+      if (!s) continue;
+      const attrs = lkAttrPairs(s.attr_list);
+      if (!attrs.length) continue;
+      const type = Number(s.type);
+      sources.push({ type, name: lkSourceName(type), attrs });
+    }
+    sources.sort((a, b) => a.type - b.type);
+    const objList = Array.isArray(cmp?.target_attr_obj) ? cmp.target_attr_obj : [];
+    for (const o of objList) {
+      if (!o) continue;
+      const attrs = lkAttrPairs(o.attr_list);
+      if (!attrs.length) continue;
+      const type = Number(o.type), id = Number(o.id) || 0;
+      let label;
+      if (type === 1) label = id === 0 ? 'Thú cưng — chỉ số chung' : 'Thú cưng ' + (lkCfg('configPet', id)?.name || '#' + id);
+      else if (type === 2) label = id === 0 ? 'Kỹ năng — chỉ số chung' : 'Kỹ năng #' + id;
+      else label = `Nhóm ${type} #${id}`;
+      objs.push({ label, attrs });
+    }
+    const totalSrc = Array.isArray(cmp?.target_attr) && cmp.target_attr.length ? cmp.target_attr : (Array.isArray(p?.sp_list) ? p.sp_list : []);
+    for (const e of totalSrc) if (e) totals.push(`${lkAttrName(e.k)}: ${lkAttrVal(e.k, e.v)}`);
+    return { sources, objs, totals };
+  }
+  function lkRowsHtml(rows) {
+    return rows.map(([l, v]) => `<div class="lkRow"><span>${lkEsc(l)}</span><b>${lkEsc(v)}</b></div>`).join('');
+  }
+  function lkBuildCopy(t, p, cmp) {
+    const out = [];
+    const section = (title, rows) => {
+      if (!rows || !rows.length) return;
+      out.push('', '== ' + title + ' ==');
+      for (const row of rows) out.push(row[0] + ': ' + row[1]);
+    };
+    section('HỒ SƠ', lkBasicRows(t, p));
+    section('NGOẠI HÌNH & HỆ THỐNG', lkFigureRows(t, p));
+    section('KHÁC', lkExtraRows(t, p));
+    const eqs = lkEquipRows(p);
+    if (eqs.length) {
+      out.push('', `== TRANG BỊ (${eqs.length}) ==`);
+      for (const e of eqs) {
+        out.push(`- ${e.name} | ${e.meta}`);
+        if (e.base.length) out.push('  Gốc: ' + e.base.join(', '));
+        if (e.rand.length) out.push('  Phụ: ' + e.rand.join(', '));
+      }
+    }
+    const buf = lkBuffData(cmp, p);
+    if (buf.sources.length) {
+      out.push('', `== BUFF TỪ ĐÂU (${buf.sources.length} nguồn) ==`);
+      for (const s of buf.sources) out.push(`- ${s.name}: ${s.attrs.join(', ')}`);
+    }
+    if (buf.objs.length) {
+      out.push('', '== THÚ CƯNG / KỸ NĂNG ==');
+      for (const o of buf.objs) out.push(`- ${o.label}: ${o.attrs.join(', ')}`);
+    }
+    if (buf.totals.length) { out.push('', '== TỔNG CHỈ SỐ ==', buf.totals.join(', ')); }
+    return out.join('\n').trim();
+  }
+  function lkRender() {
+    const box = $('lookupResult');
+    if (!box) return;
+    const parts = [];
+    const t = lookup.target, p = lookup.profile, cmp = lookup.cmp;
+    if (lookup.candidates.length) {
+      parts.push('<h3>Ứng viên gần giống <small>chọn để tải hồ sơ</small></h3>');
+      parts.push(lookup.candidates.map((c, i) => {
+        const extra = [c.via || '', c.guildName ? 'Gia tộc ' + c.guildName : '', c.lv ? 'Lv.' + c.lv : '', c.servId ? 'S' + c.servId : ''].filter(Boolean).join(' · ');
+        const score = c.score != null ? ' · ' + lkNum(c.score) : '';
+        return `<button type="button" class="lkCand" data-lk-cand="${i}"><b>${lkEsc(c.name || ('UID ' + lkId(c.id)))}</b>${c.rank != null ? ' · hạng #' + lkEsc(c.rank) : ''}${lkEsc(score)}<small>${lkEsc(extra)} · UID ${lkEsc(lkId(c.id))}</small></button>`;
+      }).join(''));
+    }
+    if (t) {
+      parts.push(`<h3>Hồ sơ <small>${lkEsc(t.via || '')}</small></h3>`);
+      parts.push(lkRowsHtml(lkBasicRows(t, p)));
+      const fig = lkFigureRows(t, p);
+      if (fig.length) parts.push('<h3>Ngoại hình &amp; hệ thống</h3>', lkRowsHtml(fig));
+      const extra = lkExtraRows(t, p);
+      if (extra.length) parts.push('<h3>Khác</h3>', lkRowsHtml(extra));
+      const eqs = lkEquipRows(p);
+      if (eqs.length) {
+        parts.push(`<h3>Trang bị <small>${eqs.length} món · từ hồ sơ</small></h3>`);
+        parts.push(eqs.map(e => `<div class="lkItem"><div class="lkItemHead"><b>${lkEsc(e.name)}</b><span>${lkEsc(e.meta)}</span></div>${e.base.length ? `<div class="lkAttrs">${e.base.map(a => `<span>${lkEsc(a)}</span>`).join('')}</div>` : ''}${e.rand.length ? `<div class="lkAttrs">${e.rand.map(a => `<span>${lkEsc(a)}</span>`).join('')}</div>` : ''}</div>`).join(''));
+      } else if (p) {
+        parts.push('<h3>Trang bị</h3><p class="lkNote">Hồ sơ không kèm danh sách trang bị.</p>');
+      }
+      const buf = lkBuffData(cmp, p);
+      if (p || cmp) {
+        parts.push(`<h3>Buff từ đâu <small>${cmp ? buf.sources.length + ' nguồn' : 'chưa có dữ liệu so sánh'}</small></h3>`);
+        if (buf.sources.length) {
+          parts.push(buf.sources.map(s => `<div class="lkSrc"><b>${lkEsc(s.name)}</b><small>${s.attrs.length} chỉ số</small><div class="lkAttrs">${s.attrs.map(a => `<span>${lkEsc(a)}</span>`).join('')}</div></div>`).join(''));
+        } else if (cmp) {
+          parts.push('<p class="lkNote">Server không trả về phân rã nguồn buff (target_system_sp trống).</p>');
+        }
+        if (buf.objs.length) {
+          parts.push(`<details class="lkMore"><summary>Thú cưng / kỹ năng · ${buf.objs.length} nhóm</summary>${buf.objs.map(o => `<div class="lkSrc"><b>${lkEsc(o.label)}</b><small>${o.attrs.length} chỉ số</small><div class="lkAttrs">${o.attrs.map(a => `<span>${lkEsc(a)}</span>`).join('')}</div></div>`).join('')}</details>`);
+        }
+        if (buf.totals.length) {
+          parts.push(`<details class="lkMore"${buf.sources.length ? '' : ' open'}><summary>Tổng chỉ số hiện tại · ${buf.totals.length}</summary><div class="lkAttrs">${buf.totals.map(a => `<span>${lkEsc(a)}</span>`).join('')}</div></details>`);
+        }
+      }
+      const raw = { target: { id: lkId(t.id), name: t.name, rank: t.rank, score: t.score, rankType: t.rankType, via: t.via }, profile: p, compare: cmp };
+      parts.push(`<details class="lkMore"><summary>Dữ liệu gốc (debug)</summary><pre class="lkPre">${lkEsc(JSON.stringify(raw, null, 1))}</pre></details>`);
+    }
+    box.innerHTML = parts.join('');
+    lookup.copyText = t ? lkBuildCopy(t, p, cmp) : '';
+  }
+
+  on($('lookupBtn'),'click',()=>{
+    try {
+      if (lookup.active) { lookupAbort('Đã hủy tra cứu.'); message('Đã hủy tra cứu'); return; }
+      lkStart();
+    } catch (e) { report('Tra cứu', e); lkFail('Lỗi tra cứu.'); }
+  });
+  on($('lookupName'),'keydown',e=>{
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    try {
+      if (lookup.active) { lookupAbort('Đã hủy tra cứu.'); message('Đã hủy tra cứu'); return; }
+      lkStart();
+    } catch (err) { report('Tra cứu', err); lkFail('Lỗi tra cứu.'); }
+  });
+  on($('lookupResult'),'click',e=>{
+    try {
+      const btn = e.target?.closest?.('[data-lk-cand]');
+      if (!btn) return;
+      const c = lookup.candidates[Number(btn.dataset.lkCand)];
+      if (c) lkChooseCandidate(c);
+    } catch (err) { report('Tra cứu', err); }
+  });
+  on($('lookupCopy'),'click',async()=>{
+    const out = lookup.copyText || '';
+    if (!out) { message('Chưa có dữ liệu để sao chép'); return; }
+    try { await navigator.clipboard.writeText(out); message('Đã sao chép kết quả tra cứu'); }
+    catch {
+      const field = document.createElement('textarea');
+      field.value = out;
+      shadow.append(field);
+      field.select();
+      try { if (!document.execCommand('copy')) throw Error(); message('Đã sao chép kết quả tra cứu'); }
+      catch { message('Không sao chép được'); }
+      finally { field.remove(); }
+    }
+  });
+
   function resetData() {
     clearDelayed();
+    lookupAbort(lookup.active ? 'Đã đổi kết nối, hủy tra cứu.' : '');
     stop('Đã đổi kết nối');
     const defaults = JSON.parse(clean);
     caches.forEach((cache,i)=>{
@@ -6323,6 +6983,7 @@ main{touch-action:pan-y}
     clearDelayed();
     clearTimeout(pollTimer);
     clearTimeout(taskTimer);
+    lookupAbort();
     flush();
     life.abort();
     observer.disconnect();
