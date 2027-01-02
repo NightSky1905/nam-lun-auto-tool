@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nấm Lùn · Lite
 // @namespace    mush.redeem.lite
-// @version      2.22.0
+// @version      2.23.0
 // @description  Tự động hóa, tốc độ trận, chỉ số chiến đấu và đồ họa nhẹ cho Nấm Lùn.
 // @updateURL    https://raw.githubusercontent.com/NightSky1905/nam-lun-auto-tool/main/Nam-Lun-Lite.user.js
 // @downloadURL  https://raw.githubusercontent.com/NightSky1905/nam-lun-auto-tool/main/Nam-Lun-Lite.user.js
@@ -248,7 +248,7 @@ main{touch-action:pan-y}
             <input type="search" id="fateKeepQuery" aria-label="Tìm buff Võ Hồn" placeholder="Tìm buff Võ Hồn…">
             <div class="buffs" id="fateKeep">Đang chờ dữ liệu game…</div>
             <h2>Phụ ma cần kiếm <span id="gemKeepCount"></span></h2>
-            <p>Chọn chỉ số chính và các chỉ số phụ cần có (tối đa 4). Phụ ma khớp đúng yêu cầu mới được giữ và chuyển sang mục tiêu kế tiếp; phụ ma thừa dòng không cần sẽ tự bán.</p>
+            <p>Chọn chỉ số chính và các chỉ số phụ cần có (tối đa 4). Phụ ma khớp đúng yêu cầu mới được giữ và chuyển sang mục tiêu kế tiếp; phụ ma thừa dòng không cần sẽ tự bán. Khi đã mở tối đa phó bản, script tự chọn trước 4 bộ phụ ma liên quan rồi càn quét bằng API.</p>
             <label class="row">Chỉ số chính<select id="gemMainSel"></select></label>
             <div class="buffs" id="gemSubPick">Đang chờ dữ liệu game…</div>
             <div class="battleChoices"><button id="gemAddTarget" type="button">Thêm mục tiêu</button></div>
@@ -694,7 +694,7 @@ main{touch-action:pan-y}
   // Cầu nguyện / Tượng (home.home_farm_statue_*)
   const pray = { info: null, pending: null, lastReq: 0, cooldownUntil: 0, opt: null, selected: 0, status: '' };
   // Phụ ma thần khí (artifact_gem.*)
-  const gem = { list: {}, tabs: {}, equipped: {}, loaded: false, lastReq: 0, pending: null, cooldownUntil: 0, blocked: {}, found: {}, ok: 0, status: '', suitSig: null };
+  const gem = { list: {}, tabs: {}, equipped: {}, loaded: false, lastReq: 0, pending: null, cooldownUntil: 0, blocked: {}, found: {}, ok: 0, status: '', suitSig: null, suitPending: null, suitLastSent: null };
   // Thủ Hộ Linh (spirit.*): ghép, nâng sao, tái tạo
   const spirit = {
     spirits: {}, tabs: {}, curTab: 0, loaded: false, reshapeTimes: 0, resetTimes: 0,
@@ -987,7 +987,9 @@ main{touch-action:pan-y}
       try {
         const wasSweep = !!(dung.pending && dung.pending.sweep);
         const sweepLevel = dung.pending?.level || 0;
-        if (dung.pending) {
+        if (wasSweep) {
+          dung.pending = null;
+        } else if (dung.pending) {
           if (!msg || msg.dungeon_id == null || Number(msg.dungeon_id) === dung.pending.dungeon_id) {
             dung.pending = null;
           }
@@ -1796,7 +1798,9 @@ main{touch-action:pan-y}
       });
       listen('artifact_gem.artifact_gem_choose_suit_s2c', msg => {
         try {
-          if (Array.isArray(msg?.suit_list)) gem.suitSig = msg.suit_list.map(Number).filter(Boolean).join(',');
+          if (!Array.isArray(msg?.suit_list)) return;
+          gem.suitSig = gemSuitSig(msg.suit_list);
+          gem.suitPending = null;
         } catch {}
       });
       listen('car_park.car_park_car_info_s2c', msg => {
@@ -3913,41 +3917,81 @@ main{touch-action:pan-y}
   const gemSuitRelated = {
     2009: [2008, 1038, 4003, 2009],
     2011: [2010, 2011],
-    2033: [1045, 2033],
-    2020: [1047, 2020],
+    2033: [1045, 1038, 2033],
+    2020: [1047, 4003, 2020],
     2031: [2018, 2031],
     2030: [2017, 2030],
     2023: [2022, 2023]
   };
+  const gemSuitBonusFallback = { 101: 2031, 102: 2030, 103: 2023, 104: 2009, 105: 2011, 106: 2033, 107: 2020 };
+  const gemSuitSig = (list) => [...new Set((list || []).map(Number).filter(Boolean))].sort((a, b) => a - b).join(',');
+  const gemPendingTargets = () => (Array.isArray(state.gemTargets) ? state.gemTargets : []).filter(t => t && !t.done);
   const gemDesiredSuits = (targets) => {
-    const attrs = new Set();
-    for (const t of (targets || [])) {
-      if (!t) continue;
-      attrs.add(Number(t.main));
-      for (const s of (t.subs || [])) attrs.add(Number(s));
-    }
-    const out = [];
+    const pending = (targets || []).filter(t => t && !t.done);
+    if (!pending.length) return [];
+    const suits = [];
     try {
       for (const row of (window.configArtifact_gemsets?.getDatas?.() || [])) {
-        const bonuses = [];
+        const id = Number(row?.id) || 0;
+        if (!id) continue;
+        const bonuses = new Set();
         for (const pair of [...(row?.bonus2_attr || []), ...(row?.bonus4_attr || [])]) {
-          if (Array.isArray(pair)) bonuses.push(Number(pair[0]));
+          const b = Array.isArray(pair) ? Number(pair[0]) : Number(pair);
+          if (b) bonuses.add(b);
         }
-        for (const b of bonuses) {
-          const related = gemSuitRelated[b] || [b];
-          if (related.some(a => attrs.has(Number(a)))) { out.push(Number(row.id)); break; }
-        }
+        if (!bonuses.size && gemSuitBonusFallback[id]) bonuses.add(gemSuitBonusFallback[id]);
+        suits.push({ id, bonuses: [...bonuses] });
       }
     } catch {}
-    return [...new Set(out)].slice(0, 4);
+    if (!suits.length) {
+      for (const id of Object.keys(gemSuitBonusFallback)) suits.push({ id: Number(id), bonuses: [gemSuitBonusFallback[id]] });
+    }
+    const score = new Map();
+    pending.forEach((t, i) => {
+      const weight = Math.max(1, 6 - Math.min(5, i));
+      const want = new Map();
+      const main = Number(t.main) || 0;
+      if (main) want.set(main, (want.get(main) || 0) + 3);
+      for (const s of (t.subs || [])) {
+        const a = Number(s) || 0;
+        if (a) want.set(a, (want.get(a) || 0) + 1);
+      }
+      for (const s of suits) {
+        let hit = 0;
+        for (const [attr, mult] of want) {
+          const related = s.bonuses.map(b => gemSuitRelated[b] || [b]);
+          if (related.some(list => list.includes(attr))) hit += mult;
+        }
+        if (hit) score.set(s.id, (score.get(s.id) || 0) + hit * weight);
+      }
+    });
+    if (!score.size) return [];
+    const chosen = [...score.entries()].sort((a, b) => b[1] - a[1] || a[0] - b[0]).map(e => e[0]).slice(0, 4);
+    for (const s of suits) {
+      if (chosen.length >= 4) break;
+      if (!chosen.includes(s.id)) chosen.push(s.id);
+    }
+    return chosen.sort((a, b) => a - b);
   };
-  const gemSyncSuit = (targets) => {
-    const desired = gemDesiredSuits(targets);
+  const gemSyncSuit = (targets, now = Date.now()) => {
+    const pending = (targets || []).filter(t => t && !t.done);
+    if (!pending.length) return true;
+    const desired = gemDesiredSuits(pending);
     const sig = desired.join(',');
-    if (gem.suitSig === sig) return;
-    if (!sig && gem.suitSig == null) { gem.suitSig = sig; return; }
-    gem.suitSig = sig;
-    try { window.netManager.send('artifact_gem.artifact_gem_choose_suit_c2s', { suit_list: desired }); } catch {}
+    if (gem.suitSig === sig) {
+      if (gem.suitPending && gem.suitPending.sig === sig) gem.suitPending = null;
+      return true;
+    }
+    if (gem.suitPending) {
+      if (now - gem.suitPending.at < 1500) return false;
+      gem.suitPending = null;
+    }
+    if (gem.suitLastSent && gem.suitLastSent.sig === sig && now - gem.suitLastSent.at < 4000) return false;
+    gem.suitPending = { sig, at: now };
+    gem.suitLastSent = { sig, at: now };
+    try { window.netManager.send('artifact_gem.artifact_gem_choose_suit_c2s', { suit_list: desired }); }
+    catch { gem.suitPending = null; return false; }
+    return false;
   };
   const autoGemTick = () => {
     if (!state.autoArtifactGem || !canSend()) return;
@@ -3989,7 +4033,12 @@ main{touch-action:pan-y}
       pending = targets.filter(t => t && !t.done);
       refreshGemTargets();
     }
-    gemSyncSuit(pending);
+    let suitNote = '';
+    if (pending.length) {
+      gemSyncSuit(pending, now);
+      const desired = gemDesiredSuits(pending);
+      suitNote = desired.length ? ` · bộ ${desired.join(',')}` : ' · bộ ngẫu nhiên';
+    }
     const keepIds = new Set();
     for (const t of targets) {
       if (!t) continue;
@@ -4018,7 +4067,7 @@ main{touch-action:pan-y}
     }
     if (!targets.length) gem.status = 'Thêm mục tiêu phụ ma ở tab Giữ buff';
     else if (!pending.length) gem.status = 'Đã kiếm đủ phụ ma yêu cầu';
-    else if (!justFound) gem.status = `Đang kiếm: ${gemTargetLabel(pending[0])} · giữ ${keepIds.size}`;
+    else if (!justFound) gem.status = `Đang kiếm: ${gemTargetLabel(pending[0])} · giữ ${keepIds.size}${suitNote}`;
     gem.cooldownUntil = now + 800;
   };
 
@@ -4795,6 +4844,20 @@ main{touch-action:pan-y}
           const hasExt = Array.isArray(d22.ext) && d22.ext.some(x => Number(x?.k) === 9 && Number(x?.v) === maxL);
           if (!hasExt) sweepLevel = Math.max(2, maxL - 1);
           if (sweepLevel >= 2) {
+            const pendingGem = gemPendingTargets();
+            if (pendingGem.length) {
+              const desired = gemDesiredSuits(pendingGem);
+              const sig = desired.join(',');
+              if (gem.suitSig !== sig) {
+                gemSyncSuit(pendingGem, now);
+                const at = gem.suitPending?.at || (gem.suitLastSent && gem.suitLastSent.sig === sig ? gem.suitLastSent.at : 0);
+                if (at && now - at < 1200) {
+                  dung.status = `Chọn trước bộ phụ ma (${desired.length ? desired.join(', ') : 'ngẫu nhiên'}) rồi càn quét...`;
+                  dung.cooldownUntil = now + 150;
+                  return;
+                }
+              }
+            }
             if (now - dung.lastEnterAt < 1200) return;
             dung.lastEnterAt = now;
             dung.pending = { type: 22, level: sweepLevel, dungeon_id: 22, sweep: true, at: now };
@@ -5576,7 +5639,6 @@ main{touch-action:pan-y}
     const targets = Array.isArray(state.gemTargets) ? state.gemTargets : (state.gemTargets = []);
     targets.push({ id: Date.now(), main, subs: [...new Set(subs)].slice(0, 4), done: false, kept: 0 });
     gem.status = 'Đã thêm mục tiêu phụ ma';
-    gem.suitSig = null;
     save();
     refreshGemTargets();
   });
@@ -5592,7 +5654,6 @@ main{touch-action:pan-y}
     if (!btn) return;
     const id = Number(btn.dataset.gemDel);
     state.gemTargets = (state.gemTargets || []).filter(t => Number(t.id) !== id);
-    gem.suitSig = null;
     save();
     refreshGemTargets();
   });
